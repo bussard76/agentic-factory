@@ -388,7 +388,11 @@ test("a project's high PSI limit does not leave light without a CPU limit; an ex
   assert.deepEqual([sixty.measured.limits.lightCpuAvg10, ...verdicts(sixty)], [73, "wait", "wait"]);
   assert.equal(at(80, 99).measured.limits.lightCpuAvg10, 93);
   assert.equal(at(90, 1).measured.limits.lightCpuAvg10, 99, "never 100 or above");
-  assert.throws(() => host({ psiCpu: 30, capacity: { pressure: { lightCpuAvg10MaxPercent: 0 } } }).run(), /lightCpuAvg10MaxPercent must not be 0/);
+  for (const zero of [0, "0"]) assert.throws(() => host({ psiCpu: 30, capacity: { pressure: { lightCpuAvg10MaxPercent: zero } } }).run(), /lightCpuAvg10MaxPercent must not be 0/);
+});
+
+test("pressure.lightCpuAvg10MaxPercent null, empty or false mean the default", () => {
+  for (const unset of [null, "", false]) assert.equal(host({ psiCpu: 30, capacity: { pressure: { lightCpuAvg10MaxPercent: unset } } }).run().measured.limits.lightCpuAvg10, 33, JSON.stringify(unset));
 });
 
 test("memory, foreign load and the cap hold both classes; the gate queue and load timeouts hold heavy only", () => {
