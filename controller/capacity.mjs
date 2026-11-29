@@ -80,8 +80,9 @@ const queueHot = queue.unit + queue.e2e >= t.queue;
 // Foreign load holds a start only on a host that is really busy: with a load clearly below its threads there is room.
 const foreignOver = foreign !== null && foreign > threads * factor.foreignMax;
 const foreignHot = foreignOver && load1 >= threads * factor.foreignMinLoad;
-// The light room above the heavy limit counts only while it is known what loads the host: foreign plus unknown load small,
-// and readable at all. Otherwise light falls back to the heavy limit. 0 switches this condition off. (Starts only: the
+// The light room above the heavy limit counts only while the SAMPLED foreign plus unknown cores are small, and readable
+// at all. Load no sample attributes (short or tiny processes, waiting load) does not take it away. Otherwise light falls
+// back to the heavy limit. 0 switches this condition off. (Starts only: the
 // calibration below keeps the light limit, so load nobody can name never lowers a cap earlier.)
 const unattributed = foreign === null ? null : foreign + cores.unknown;
 const noExtraRoom = heavyCpuHot && !lightCpuHot && factor.unattributedMax > 0 && (unattributed === null || unattributed > threads * factor.unattributedMax);

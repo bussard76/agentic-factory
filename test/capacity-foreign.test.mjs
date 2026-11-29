@@ -15,6 +15,8 @@ import { attribute, parseProbe, probeScript, repairCaps } from "../controller/ca
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const sh = (file, body) => fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+// On a machine that sleeps during the run, wall-clock timeouts fire for nothing: AF_TEST_TIMEOUT_MS raises both.
+const SLOW = process.env.AF_TEST_TIMEOUT_MS;
 
 /** A name as the real lsof prints it: a backslash doubled, and without a UTF-8 locale non-ASCII bytes as \xc3\xbc. */
 const asLsof = (name, utf8) => { const s = name.replace(/\\/g, "\\\\"); return utf8 ? s : [...Buffer.from(s)].map((b) => (b < 128 ? String.fromCharCode(b) : `\\x${b.toString(16)}`)).join(""); };
@@ -110,7 +112,7 @@ function host({ os = "linux", load1 = 1.2, threads = 12, psiCpu = null, psiMem =
   const run = (...args) => {
     rewind();
     const extraEnv = typeof args[0] === "object" ? args.shift() : {};
-    const r = spawnSync(process.execPath, [path.join(ctl, "capacity.mjs"), "--verbose", ...args], { cwd: ctl, env: { ...env, ...extraEnv }, encoding: "utf8", timeout: 60_000 });
+    const r = spawnSync(process.execPath, [path.join(ctl, "capacity.mjs"), "--verbose", ...args], { cwd: ctl, env: { ...env, ...(SLOW ? { FACTORY_PROBE_TIMEOUT_MS: SLOW } : {}), ...extraEnv }, encoding: "utf8", timeout: Number(SLOW) || 60_000 });
     assert.equal(r.status, 0, r.stderr);
     return JSON.parse(r.stdout);
   };
@@ -380,6 +382,15 @@ test("light gets its extra room only while the load is attributed", () => {
   // The calibration keeps the light limit: load between the limits, attributed or not, lowers no cap.
   const h = host({ load1: 17.9, procs: [busy(1, null, 12)] }); h.workers(5); h.setState(saved());
   assert.equal(h.run().caps.suite, 5);
+});
+
+// As documented: only what a sample attributes counts. Making this stricter is the owner's decision.
+test("load that no sample attributes does not take the light class's extra room away", () => {
+  const tiny = Array.from({ length: 100 }, (_, i) => busy(i + 1, "other", 0.04));   // 4 cores, each under 5 %
+  for (const procs of [[], tiny]) assert.deepEqual(verdicts(host({ load1: 17.9, procs }).run()), ["wait", "start"]);
+  const said = /weaker than ['"„]?(the load is attributed|die Last ist zugeordnet)/;
+  for (const f of ["docs/capacity.md", "factory.config.example.json"]) assert.match(fs.readFileSync(path.join(ROOT, f), "utf8"), said, f);
+  assert.match(fs.readFileSync(path.join(ROOT, "site/index.html"), "utf8"), /schwächer als „die Last ist zugeordnet/);
 });
 
 test("a project's high PSI limit does not leave light without a CPU limit; an explicit 0 is refused", () => {
