@@ -12,6 +12,8 @@ export const shQuote = quote;
 
 /** A process below this share of one core (over the sample) is left out. */
 export const BUSY_CORES = 0.05;
+/** How long lsof may take, well inside the probe's own limit, so that a hang costs the owners only, not the whole probe. */
+export const LSOF_TIMEOUT_S = 10;
 
 /**
  * The probe. `ownDirs`: this project's directories on that host (absolute, or starting with ~). CPU per process is the
@@ -78,7 +80,12 @@ if [ -n "$rows" ]; then
     # -b: no kernel call that can block on a dead network mount; -w: without the warnings that brings.
     # lsof gets a UTF-8 locale of its own: under C it writes non-ASCII names as \\xc3\\xbc. A backslash it doubles under
     # either locale, which the awk takes back.
-    cwds=$(LC_ALL=en_US.UTF-8 lsof -b -w -a -d cwd -p "$(printf '%s\\n' "$rows" | awk '{printf "%s%s", s, $1; s=","}')" -Fpn 2>/dev/null | awk '/^p/{p=substr($0,2)} /^n\\//{ s=substr($0,2); o=""; while ((i=index(s,"\\\\\\\\"))>0) { o=o substr(s,1,i); s=substr(s,i+2) }; printf "%s\\t%s%s\\n", p, o, s }')
+    # lsof may still hang (a dead mount). perl holds the clock: not an alarm handed on to lsof, which uses that signal
+    # itself. lsof gets a process group of its own, killed as a whole; what it printed until then is dropped (exit 124).
+    # A process stuck inside the kernel ends only when the kernel lets it go; the probe does not wait for it.
+    raw=$(LC_ALL=en_US.UTF-8 perl -MPOSIX -e '$limit=shift; $pid=open($out,"-|") // exit 127; if (!$pid) { setpgrp(0,0); exec @ARGV; POSIX::_exit(127) } $SIG{ALRM}=sub { kill("KILL",-$pid); kill("KILL",$pid); POSIX::_exit(124) }; alarm $limit; @all=<$out>; close $out; alarm 0; print @all' "\${FACTORY_LSOF_TIMEOUT:-${LSOF_TIMEOUT_S}}" lsof -b -w -a -d cwd -p "$(printf '%s\\n' "$rows" | awk '{printf "%s%s", s, $1; s=","}')" -Fpn 2>/dev/null)
+    if [ $? = 124 ]; then echo "lsof=timeout"; raw=; fi
+    cwds=$(printf '%s\\n' "$raw" | awk '/^p/{p=substr($0,2)} /^n\\//{ s=substr($0,2); o=""; while ((i=index(s,"\\\\\\\\"))>0) { o=o substr(s,1,i); s=substr(s,i+2) }; printf "%s\\t%s%s\\n", p, o, s }')
   fi
   printf '%s\\n' "$cwds" | sed -n 's/^./cwd=&/p'
   # The git repository a working directory lies in (for a linked worktree, the repository it belongs to). Home itself does not count.

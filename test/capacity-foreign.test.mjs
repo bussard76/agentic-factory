@@ -96,7 +96,7 @@ function host({ os = "linux", load1 = 1.2, threads = 12, psiCpu = null, psiMem =
     sh(path.join(bin, "sleep"), `echo "$PPID" > "${dir}/slept"`);
     // The clock is made up too (the probe asks perl for the time): one second passes with the sleep, however long the
     // stand-ins take on this machine.
-    sh(path.join(bin, "perl"), `if [ -e "${dir}/slept" ]; then echo 1001.000; else echo 1000.000; fi`);
+    sh(path.join(bin, "perl"), `case "$*" in *Time::HiRes*) if [ -e "${dir}/slept" ]; then echo 1001.000; else echo 1000.000; fi;; *) exec /usr/bin/perl "$@";; esac`);
     rewind = () => fs.rmSync(path.join(dir, "slept"), { force: true });
     // lsof -b -w -a -d cwd -p <pids> -Fpn
     sh(path.join(bin, "lsof"), `echo "$*" >> "${dir}/lsof.log"\nfor p in $(echo "$7"| tr ',' ' '); do case $p in\n${procs.filter((p) => where(p.at)).map((p) => `${p.pid}) case "$LC_ALL" in *UTF-8) n='${asLsof(where(p.at), true)}';; *) n='${asLsof(where(p.at), false)}';; esac; printf 'p${p.pid}\\nfcwd\\nn%s\\n' "$n";;`).join("\n")}\n*) :;;\nesac; done\nexit 1`);
@@ -277,6 +277,23 @@ test("macOS without lsof on the PATH: the probe says so", () => {
   const dir = fs.realpathSync(tempDir("af-capacity-nolsof-"));
   const r = spawnSync("/bin/sh", ["-c", probeScript({ ownDirs: [], project: "demo" })], { encoding: "utf8", timeout: 60_000, env: { PATH: dir, HOME: dir, FACTORY_PROC: dir, FACTORY_PROBE_TMP: "" } });
   assert.equal(parseProbe(r.stdout).kv.lsof, "missing", r.stdout);
+});
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+for (const remote of [false, true]) test(`an lsof that hangs is cut off (${remote ? "over ssh" : "locally"}): foreign unknown, the other rules work, nothing is left running`, async () => {
+  const h = host({ os: "macos", remote, load1: 12, procs: [busy(1, "other", 8)] });
+  const pids = path.join(h.dir, "lsof.pids");
+  // It prints a part, then hangs with a child of its own, and ignores the alarm signal as a program using it might.
+  sh(path.join(h.dir, "bin", "lsof"), `trap '' ALRM\nprintf 'p${P(1)}\\nfcwd\\nn/somewhere\\n'\n/bin/sleep 600 &\necho "$$ $!" > "${pids}"\nwait`);
+  const v = h.run({ FACTORY_LSOF_TIMEOUT: "1" });
+  assert.deepEqual([v.foreignLoad, v.heavy, v.light, v.measured.load1], [null, "wait", "wait", 12], JSON.stringify(v));
+  assert.match(v.reason, /cpu pressure load 12/);
+  assert.match(v.loadNote, /lsof did not answer in time/);
+  const left = fs.readFileSync(pids, "utf8").trim().split(" ").map(Number);
+  for (let i = 0; i < 50 && left.some(alive); i++) await new Promise((r) => setTimeout(r, 100));   // reaping takes a moment
+  const still = left.filter(alive);
+  for (const pid of still) process.kill(pid, "SIGKILL");
+  assert.deepEqual(still, []);
 });
 
 test("a probe that hangs is cut off and counts as failed", () => {

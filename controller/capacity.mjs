@@ -43,7 +43,7 @@ const cores = kv.procs === "ok" ? attribute(probe) : null;
 const round1 = (v) => (v === null || v === undefined ? null : Number(v.toFixed(1)));
 // Without working directories nothing can be told apart: foreign load is then unknown, never 0.
 const busyProcs = probe.procs.filter((p) => p.cores > 0);
-const blind = kv.lsof === "missing" ? "lsof is missing" : busyProcs.length && busyProcs.every((p) => !p.cwd) ? "no working directory of a busy process could be read" : null;
+const blind = kv.lsof === "missing" ? "lsof is missing" : kv.lsof === "timeout" ? "lsof did not answer in time, so no working directory could be read" :busyProcs.length && busyProcs.every((p) => !p.cwd) ? "no working directory of a busy process could be read" : null;
 const foreign = blind ? null : cores?.foreign ?? null;
 // Count only running workers on this host (lib.mjs workerStatus): an Orca worker until its dispatch is settled, even if its
 // agent still sits at the prompt; a terminal-runner worker while its pid is alive. Finished workers must not fill the cap.

@@ -96,7 +96,7 @@ A process whose directory says nothing takes the verdict of its nearest parent t
 - another project that does not work in a git checkout, such as its Controller
 - CPU of processes that start and end within the sampled second (a build of many short compiles), and many processes below 5 % each; such load is not in `unknownLoad` either
 
-The other way round, **any** git checkout that is not this project's counts as foreign, including a person's own work in another repository and a tool that is installed as a git checkout. If the processes cannot be sampled at all, `lsof` is missing (it lives in `/usr/sbin`, which a narrow PATH may lack) or the working directory of no busy process can be read, `foreignLoad` is `null`, never 0; `loadNote` says so, the foreign-load rule is skipped and light stays on the heavy CPU limit. Windows is not measured.
+The other way round, **any** git checkout that is not this project's counts as foreign, including a person's own work in another repository and a tool that is installed as a git checkout. If the processes cannot be sampled at all, `lsof` is missing (it lives in `/usr/sbin`, which a narrow PATH may lack), does not answer within 10 s (a dead network mount; the probe kills it with its process group, though a process stuck inside the kernel ends only when the kernel lets it go; load and memory rules keep working) or the working directory of no busy process can be read, `foreignLoad` is `null`, never 0; `loadNote` says so, the foreign-load rule is skipped and light stays on the heavy CPU limit. Windows is not measured.
 
 When capacity is short, the Controller starts in this order:
 
