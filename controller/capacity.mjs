@@ -114,9 +114,14 @@ const state = saved && Number.isFinite(saved.suiteMax) && Number.isFinite(saved.
 // Once per state written by an earlier version: give back what the wrong foreign-load figure took from the suite cap.
 // Not while the host is unmeasured or overloaded: it then waits for a later run, and real steps down in between are
 // counted. A run that sets the cap by hand settles it: the human's number is the cap.
-if (!state.foreignRepair && (setSuite || (!probeFailed.length && !overload.length))) {
-  const given = setSuite ? null : repairCaps(state, { step: CAL.step, max: CAL.maxSuite, manual: CAL.mode !== "auto" });
-  state.foreignRepair = new Date().toISOString();
+const given = state.foreignRepair || setSuite ? null : repairCaps(state, { step: CAL.step, max: CAL.maxSuite, manual: CAL.mode !== "auto" });
+if (given && (probeFailed.length || overload.length)) {
+  // Waiting is right, silence is not: in every verdict while it waits, in the journal once.
+  const pending = "restore pending: waits for a measured, not overloaded run";
+  loadNotes.push(pending);
+  if (!state.restorePending) { state.restorePending = new Date().toISOString(); journal("decision", "controller", { host: host.name, note: `capacity suiteMax ${pending} (stays ${state.suiteMax})` }); }
+} else if (!state.foreignRepair) {
+  state.foreignRepair = new Date().toISOString(); delete state.restorePending;
   if (given?.doubt) {
     journal("decision", "controller", { host: host.name, note: `capacity suiteMax NOT restored, stays ${state.suiteMax}: ${given.steps} step-down(s) for the wrongly measured foreign load are recorded, but ${given.doubt}. To raise it: ask the human, then node capacity.mjs --on ${host.name} --set-suite <n> --by "<their words>"` });
   } else if (given) {
@@ -176,7 +181,7 @@ const text = (list) => [...list, ...notes].join("; ") || "capacity available";
 const verdict = { host: host.name, suite: heavyVerdict, heavy: heavyVerdict, light: lightVerdict, readonly: roVerdict, capOnly, ...(waiting ? { measureAgainAt: new Date(Date.now() + 60e3).toISOString() } : {}), caps: { suite: state.suiteMax, readonly: state.readonlyMax, calibration: CAL.mode }, gateUnitSlots: slots.unit, gateE2eSlots: slots.e2e, reason: text(reasons), lightReason: text(lightReasons),
   foreignLoad: round1(foreign), unknownLoad: round1(cores?.unknown), ...(loadNotes.length ? { loadNote: loadNotes.join("; ") } : {}),
   measured: { cpuAvg10: cpu, memAvg10: mem, ioAvg10: io, load1: num(kv.load1), threads, availGb: Number(availGb.toFixed(1)), suite, readonly, queue, foreign: round1(foreign), unknown: round1(cores?.unknown), own: round1(cores?.own), limits: { heavyLoad: round1(threads * factor.heavy), lightLoad: round1(threads * factor.light), cpuAvg10: t.cpu, lightCpuAvg10: t.lightCpu, foreign: round1(threads * factor.foreignMax), foreignMinLoad: round1(threads * factor.foreignMinLoad), lightUnattributed: round1(threads * factor.unattributedMax) }, recentTimeouts, quota, history: state.history.slice(-5) } };
-journal("capacity", "controller", { host: host.name, note: `heavy ${heavyVerdict}, light ${lightVerdict}, readonly ${roVerdict}, cap ${state.suiteMax}`, heavy: heavyVerdict, light: lightVerdict, readonly: roVerdict, load1: num(kv.load1), cpu, mem, avail_gb: verdict.measured.availGb, queue: queue.unit + queue.e2e, foreign: round1(foreign), unknown: round1(cores?.unknown) });
+journal("capacity", "controller", { host: host.name, note: `heavy ${heavyVerdict}, light ${lightVerdict}, readonly ${roVerdict}, cap ${state.suiteMax}`, heavy: heavyVerdict, light: lightVerdict, readonly: roVerdict, ...(probeFailed.length ? { reason: probeFailed[0] } : {}), load1: num(kv.load1), cpu, mem, avail_gb: verdict.measured.availGb, queue: queue.unit + queue.e2e, foreign: round1(foreign), unknown: round1(cores?.unknown) });
 console.log(JSON.stringify(process.argv.includes("--verbose") ? verdict : { ...verdict, measured: undefined }));
 
 function recentLoadTimeouts(minutes) {

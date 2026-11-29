@@ -334,6 +334,14 @@ test("a failed or partial probe: every class waits, and the cap moves in neither
   }
 });
 
+test("the journal says why a probe failed, and the handbook sends what only the human can act on to them", () => {
+  const h = host({ remote: true });
+  sh(path.join(h.dir, "bin", "ssh"), "exit 255");
+  h.run();
+  assert.match(h.journal().find((e) => e.type === "capacity").reason, /^probe failed \(no complete answer from the host/);
+  assert.match(fs.readFileSync(path.join(ROOT, "controller/CONTROLLER.md"), "utf8"), /probe keeps failing.*"Needs \{\{HUMAN\}\}".*`NOT restored`/);
+});
+
 // --- two classes -------------------------------------------------------------------------------------------------------
 const verdicts = (v) => [v.heavy, v.light];
 for (const os of BOTH) test(`${os} without PSI: heavy up to 0.9 x threads, light up to 1.5 x threads`, () => {
@@ -529,7 +537,9 @@ test("update: no restore while the host is unmeasured or short of memory; it com
   const h = host({ availKb: 1_000_000 }); h.setState(old);
   assert.equal(h.run().caps.suite, 2);
   assert.equal(h.state().foreignRepair, undefined, "still to be done");
-  assert.ok(!h.journal().some((e) => e.type === "decision"));
+  // Said in every verdict while it waits, and in the journal once.
+  assert.match(h.run().loadNote, /restore pending: waits for a measured, not overloaded run/);
+  assert.deepEqual(h.journal().filter((e) => e.type === "decision").map((e) => e.note), ["capacity suiteMax restore pending: waits for a measured, not overloaded run (stays 2)"]);
   fs.writeFileSync(path.join(h.dir, "proc", "meminfo"), "MemAvailable: 40000000 kB\n");
   assert.equal(h.run().caps.suite, 5);
   const failed = host({ remote: true }); failed.setState(old);
