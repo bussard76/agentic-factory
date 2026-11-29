@@ -529,7 +529,15 @@ test("update: a foreign step that was already won back is not given back again",
   // In doubt nothing is restored.
   assert.match(given(BUG, 1).doubt, /changed by hand/);
   assert.match(given([up(5), down(2, F)], 2).doubt, /does not add up/, "a jump the calibration does not make: edited between two steps");
-  assert.match(given([down(4, F)], 4, { step: 2 }).doubt, /does not add up/, "the oldest entry with a step above 1: the cap before it is unknown");
+  // A step above 1 with no `set` entry: a clean history is restored, never by more than is certain.
+  const two = { step: 2, start: 2 };
+  assert.equal(given([down(6, F), down(4, F)], 4, two).suiteMax, 8, "ended above the start value: whole steps");
+  assert.equal(given([down(2, F)], 2, two).suiteMax, 3, "ended at the start value, perhaps a shorter step: only 1 is certain");
+  assert.equal(given([up(6), down(4, F)], 4, two).suiteMax, 6);
+  // Nothing owed: nothing to say, also over an edited or odd history.
+  assert.equal(given([up(5), down(4, F), up(5)], 1), null, "all won back, then edited by hand");
+  assert.equal(given([up(5), down(1, M), up(2)], 2), null, "an odd history without a debt");
+  assert.equal(given([up(5), down(4, F), up(5)], 5, { manual: true }), null);
   assert.match(given(BUG, 2, { manual: true }).doubt, /manual/);
   assert.match(given(BUG, 2, { max: 2 }).doubt, /maxSuite is 2/);
 });

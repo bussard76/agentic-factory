@@ -162,20 +162,22 @@ export function attribute({ procs, own, tmp }) {
  * or moves in jumps the calibration does not make (someone edited the state).
  * Returns null when nothing is owed, else { owed, steps, suiteMax } or, restoring nothing, { owed, steps, doubt }.
  */
-export function repairCaps(state, { step, max, manual = false }) {
+export function repairCaps(state, { step, max, start, manual = false }) {
   const history = state.history;
   const lastSet = history.map((h) => h.dir).lastIndexOf("set");
   const debts = [];   // the steps still owed, oldest first: { before: the cap before it, lost }
-  let cap = lastSet >= 0 ? history[lastSet].suiteMax : undefined, odd = false, foreignSteps = 0;
+  let cap = lastSet >= 0 ? history[lastSet].suiteMax : undefined, odd = false;
   for (const h of history.slice(lastSet + 1)) {
     if ((h.dir !== "down" && h.dir !== "up") || !Number.isFinite(h.suiteMax)) continue;
-    // The oldest entry kept has nothing before it: it was one step of the calibration.
-    const before = cap ?? (h.dir === "down" ? h.suiteMax + step : h.suiteMax - step);
+    // The oldest entry kept has nothing before it: it was one step of the calibration. A step down ends at `start` at
+    // the lowest, so one that ended above it was a whole step; one that ended there may have been shorter: count 1.
+    const oldest = h.dir === "down" ? h.suiteMax + (h.suiteMax > start ? step : 1) : h.suiteMax - step;
+    const before = cap ?? oldest;
     const change = h.dir === "down" ? before - h.suiteMax : h.suiteMax - before;
-    if (change < 0 || change > step || (cap === undefined && step > 1)) odd = true;
+    if (change < 0 || change > step) odd = true;
     cap = h.suiteMax;
     if (h.dir === "down") {
-      if (change > 0 && String(h.why ?? "").split("; ").every((r) => r.startsWith("foreign load "))) { debts.push({ before, lost: change }); foreignSteps++; }
+      if (change > 0 && String(h.why ?? "").split("; ").every((r) => r.startsWith("foreign load "))) debts.push({ before, lost: change });
     } else {
       for (let won = change; won > 0 && debts.length;) {
         const last = debts[debts.length - 1], part = Math.min(won, last.lost);
@@ -185,9 +187,9 @@ export function repairCaps(state, { step, max, manual = false }) {
     }
   }
   const owed = debts.reduce((sum, d) => sum + d.lost, 0), found = { owed, steps: debts.length };
-  if (cap !== undefined && cap !== state.suiteMax && foreignSteps) return { ...found, doubt: `the cap is ${state.suiteMax} but its history ends at ${cap}: it was changed by hand` };
-  if (odd && foreignSteps) return { ...found, doubt: "the recorded history does not add up: it cannot be told what is owed" };
-  if (!owed) return null;
+  if (!owed) return null;   // nothing to give back, so nothing to tell anyone either
+  if (cap !== undefined && cap !== state.suiteMax) return { ...found, doubt: `the cap is ${state.suiteMax} but its history ends at ${cap}: it was changed by hand` };
+  if (odd) return { ...found, doubt: "the recorded history does not add up: it cannot be told what is owed" };
   if (manual) return { ...found, doubt: "calibration.mode is manual" };
   const suiteMax = Math.min(state.suiteMax + owed, Math.max(...debts.map((d) => d.before)), max);
   return suiteMax > state.suiteMax ? { ...found, suiteMax } : { ...found, doubt: `calibration.maxSuite is ${max}` };

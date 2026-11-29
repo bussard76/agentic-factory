@@ -114,7 +114,7 @@ const state = saved && Number.isFinite(saved.suiteMax) && Number.isFinite(saved.
 // Once per state written by an earlier version: give back what the wrong foreign-load figure took from the suite cap.
 // Not while the host is unmeasured or overloaded: it then waits for a later run, and real steps down in between are
 // counted. A run that sets the cap by hand settles it: the human's number is the cap.
-const given = state.foreignRepair || setSuite ? null : repairCaps(state, { step: CAL.step, max: CAL.maxSuite, manual: CAL.mode !== "auto" });
+const given = state.foreignRepair || setSuite ? null : repairCaps(state, { step: CAL.step, start: CAL.startSuite, max: CAL.maxSuite,manual: CAL.mode !== "auto" });
 if (given && (probeFailed.length || overload.length)) {
   // Waiting is right, silence is not: in every verdict while it waits, in the journal once.
   const pending = "restore pending: waits for a measured, not overloaded run";
