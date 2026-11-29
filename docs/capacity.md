@@ -79,7 +79,7 @@ Processes under 5 % of a core are left out. The probe leaves out itself: its she
 
 **Who owns a process.** Judged by its working directory:
 
-1. **own:** it lies in the project's checkout, its workspaces (`<workspacesDir>/<project>`), the Controller directory, `~/front-agent/<project>`, `~/Development/<project>-preview` or the directory in `hosts.frontAgent.preview.worktree` (set it when `PREVIEW_WORKTREE` puts the preview clone elsewhere) (on the Controller's host also the directory the scripts run from); or it is in a linked git worktree of one of these repositories, wherever that lies. A directory that merely has a part named like the project is not own.
+1. **own:** it lies in the project's checkout, its workspaces (`<workspacesDir>/<project>`), the Controller directory, `~/front-agent/<project>`, `~/Development/<project>-preview` or the directory in `hosts.frontAgent.preview.worktree` (set it when `PREVIEW_WORKTREE` puts the preview clone elsewhere; `preview-update.sh` does not read the key, so it is the same path in two places. A value that is or holds `/`, the home directory or one of the project's directories is not counted as own, and `loadNote` says so) (on the Controller's host also the directory the scripts run from); or it is in a linked git worktree of one of these repositories, wherever that lies. A directory that merely has a part named like the project is not own.
 2. **foreign:** it is not own, not under a temp directory (`/tmp`, `/var/tmp`, `/var/folders`, `$TMPDIR`), and lies inside a git checkout. A repository in the home directory itself (dotfiles kept in git) does not count.
 3. **says nothing:** everything else: `/`, the home directory, plain directories, temp directories, a working directory that cannot be read.
 
@@ -144,7 +144,7 @@ No config edit is needed, but behaviour changes. `update` and `start` print noth
 
 - **Developers** get the light class: they may start above the heavy CPU limit, up to the light one, while the sampled foreign plus unknown cores are small (weaker than "the load is attributed", see above; with containerised gates or an unreadable busy process light can stay on the heavy limit).
 - **The suite cap** no longer steps down for CPU between the two limits, or for foreign load as a reason.
-- **Caps lowered for foreign load** are restored as described above.
+- **Caps lowered for foreign load** are restored as described above. **The restore may wait:** until a run on which the host is measured and not overloaded. While it waits, each verdict says `restore pending` in `loadNote`, and the journal has one `decision` for it. A host that is overloaded or unmeasured on every run keeps waiting.
 - **macOS:** foreign load goes from always 0 to measured, so other projects' work on the same Mac can now hold starts.
 - **macOS with a decimal-comma locale:** the load limit works for the first time; such a Mac ran without one.
 - **A failed probe** now holds every start instead of letting everything start.

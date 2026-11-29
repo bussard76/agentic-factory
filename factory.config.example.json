@@ -111,7 +111,7 @@
         "port": 8180,
         "command": "pnpm dev",
         "envFile": "~/.config/my-app/preview.env",
-        "$worktree": "Optional \"worktree\": where the preview clone lies when PREVIEW_WORKTREE puts it somewhere other than ~/Development/<project>-preview, so that capacity.mjs counts what runs there as the project's own load."
+        "$worktree": "Optional \"worktree\": where the preview clone lies when PREVIEW_WORKTREE puts it somewhere other than ~/Development/<project>-preview, so that capacity.mjs counts what runs there as the project's own load. preview-update.sh does not read it. A value that is or holds /, the home directory or one of the project's directories is not counted."
       }
     }
   },

@@ -193,6 +193,31 @@ test("a preview clone configured elsewhere is own", () => {
   assert.deepEqual([set.own, set.foreign], [2, 0]);
 });
 
+for (const remote of [false, true]) test(`a preview-worktree value that would make everything own is refused (${remote ? "over ssh" : "locally"})`, () => {
+  for (const worktree of ["/", "~", "~/", "DIR", "DIR/projects", "DIR/ws", "DIR/projects/demo"]) {
+    const h = host({ remote, procs: [busy(1, "other", 2)] });
+    const config = JSON.parse(fs.readFileSync(path.join(h.ctl, "factory.config.json"), "utf8"));
+    config.hosts.frontAgent = { preview: { worktree: worktree.replace("DIR", h.dir) } };
+    fs.writeFileSync(path.join(h.ctl, "factory.config.json"), JSON.stringify(config));
+    const v = h.run();
+    assert.deepEqual([v.measured.own, v.measured.foreign], [0, 2], worktree);
+    assert.match(v.loadNote, /preview\.worktree ".*" is not counted as own/, worktree);
+  }
+});
+
+test("without sysctl on the PATH the failed probe says so, and a failed probe reports no thread count", () => {
+  const h = host({ os: "macos" });
+  fs.rmSync(path.join(h.dir, "bin", "sysctl"));
+  const script = probeScript({ project: "demo", ownDirs: [] });
+  const only = fs.realpathSync(tempDir("af-capacity-nosysctl-"));
+  assert.equal(parseProbe(spawnSync("/bin/sh", ["-c", script], { encoding: "utf8", timeout: 60_000, env: { PATH: only, HOME: only, FACTORY_PROC: only, FACTORY_PROBE_TMP: "" } }).stdout).kv.sysctl, "missing");
+  const failed = host({ remote: true });
+  sh(path.join(failed.dir, "bin", "ssh"), `printf 'sysctl=missing\\nload1=\\nthreads=\\nprobe=end\\n'`);
+  const v = failed.run();
+  assert.match(v.reason, /^probe failed \(load unknown: sysctl is not on the PATH, it lives in \/usr\/sbin, threads unknown\)/);
+  assert.equal(v.measured.threads, null);
+});
+
 test("Linux: a process whose name holds a line break is counted", () => {
   const m = host({ procs: [{ ...busy(1, "other", 2), name: "nl\nname" }, { ...busy(2, "other", 0.5), name: "x) R 1\n(y" }, busy(3, "other", 1)] }).run().measured;
   assert.equal(m.foreign, 3.5);

@@ -22,19 +22,26 @@ export const LSOF_TIMEOUT_S = 10;
  * probe leaves itself out: its shell, everything that shell starts, and what is above it (the ssh session, the caller).
  * FACTORY_PROC and FACTORY_PROBE_TMP exist for the tests' stand-ins (another /proc, other temp roots).
  */
-export function probeScript({ project, ownDirs }) {
+export function probeScript({ project, ownDirs, previewDir = null }) {
+  // A configured preview clone is own, unless it is "/", the home directory or holds either of these or one of the
+  // project's directories: that would make nearly everything own and hide all foreign load.
+  const preview = !previewDir ? "" : `v=${hostPath(previewDir)}; there=1; r=$(cd "$v" 2>/dev/null && pwd -P) || { r=$v; there=; }; r=\${r%/}; wide=
+for d in "$home" ${ownDirs.map(hostPath).join(" ")}; do q=$(cd "$d" 2>/dev/null && pwd -P) || q=$d; case "\${q%/}/" in "$r"/*) wide=1;; esac; done
+if [ -n "$wide" ]; then echo "preview=refused"; elif [ -n "$there" ]; then printf "own=%s\\n" "$r"; fi`;
   return `
 # One locale for every tool: with a decimal comma (LANG=de_DE.UTF-8) sysctl prints "2,99" and BSD awk reads "1.50" as 1.
 export LC_ALL=C
 P="\${FACTORY_PROC:-/proc}"
 for k in cpu memory io; do printf "psi_%s=%s\\n" $k "$(awk '/^some/{for(i=1;i<=NF;i++) if($i ~ /^avg10=/){split($i,a,"="); printf "%s", a[2]}}' "$P/pressure/$k" 2>/dev/null)"; done
 printf "avail_kb=%s\\n" "$( (awk '/MemAvailable/{print $2; f=1} END{exit !f}' "$P/meminfo" 2>/dev/null) || (vm_stat 2>/dev/null | awk -v ps="$(sysctl -n hw.pagesize 2>/dev/null || echo 16384)" '/Pages (free|inactive|speculative)/{gsub("\\\\.","",$NF); s+=$NF} END{if (s>0) print int(s*ps/1024)}') )"
+[ -r "$P/loadavg" ] || command -v sysctl >/dev/null 2>&1 || echo "sysctl=missing"
 printf "load1=%s\\n" "$(cut -d' ' -f1 "$P/loadavg" 2>/dev/null || sysctl -n vm.loadavg | awk '{print $2}')"
 printf "threads=%s\\n" "$(nproc 2>/dev/null || sysctl -n hw.ncpu)"
 for p in unit e2e; do d="\${TMPDIR:-/tmp}/"${quote(`${project}-gate-`)}"$p"; printf "queue_%s=%s\\n" $p "$(ls "$d" 2>/dev/null | grep -c '^ticket-')"; done
 home=$(cd "$HOME" 2>/dev/null && pwd -P)
 printf "home=%s\\n" "$home"
 for d in ${ownDirs.map(hostPath).join(" ")}; do r=$(cd "$d" 2>/dev/null && pwd -P) && printf "own=%s\\n" "$r"; done
+${preview}
 for d in \${FACTORY_PROBE_TMP-/tmp /var/tmp /var/folders $TMPDIR}; do r=$(cd "$d" 2>/dev/null && pwd -P) && printf "tmp=%s\\n" "$r"; done
 # One line per process: pid ppid cpu-seconds start-seconds(or -) name
 if [ -r "$P/uptime" ]; then

@@ -7,7 +7,7 @@
 // still applies). Usage: node capacity.mjs [--on <host>] [--verbose] [--reset] [--set-suite <n> --by "<quote>"]
 import "./cli.mjs";
 import fs from "node:fs";
-import { config, CONTROLLER_HOME, DIR,ORCA, PROJECT, PROJECT_DIR, RUNNER, argHost, dispatchStates, file, journal, onHost, orcaEnvArgsOn, projectDirOn, readJson, readState, trySh, workerStatus, workspacesOn, writeJson } from "./lib.mjs";
+import { config, CONTROLLER_HOME, DIR, ORCA,PROJECT, PROJECT_DIR, RUNNER, argHost, dispatchStates, file, journal, onHost, orcaEnvArgsOn, projectDirOn, readJson, readState, trySh, workerStatus, workspacesOn, writeJson } from "./lib.mjs";
 import { attribute, parseProbe, probeScript, repairCaps, shQuote } from "./capacity-rules.mjs";
 
 const host = argHost(process.argv);
@@ -24,8 +24,9 @@ if (process.argv.includes("--set-suite") && !(/^[1-9]\d*$/.test(setSuite ?? "") 
 // --- measure (one shell round trip: PSI, memory, load, threads, gate queue, CPU per process over ~1 s with cwd) ------
 // This project's own directories: what runs from them is never foreign load. On the Controller's own host also the
 // directory these scripts run from and the checkout the Controller reads.
-const ownDirs = [projectDirOn(host), workspacesOn(host), CONTROLLER_HOME, `~/front-agent/${PROJECT}`, `~/Development/${PROJECT}-preview`, ...(config.hosts?.frontAgent?.preview?.worktree ? [config.hosts.frontAgent.preview.worktree] : []), ...(host.kind === "local" ? [DIR, PROJECT_DIR] : [])];
-const script = probeScript({ project: PROJECT, ownDirs });
+const ownDirs = [projectDirOn(host), workspacesOn(host), CONTROLLER_HOME, `~/front-agent/${PROJECT}`, `~/Development/${PROJECT}-preview`, ...(host.kind === "local" ? [DIR, PROJECT_DIR] : [])];
+const previewDir = config.hosts?.frontAgent?.preview?.worktree || null;   // checked and added by the probe, on the host
+const script = probeScript({ project: PROJECT, ownDirs, previewDir });
 // Over ssh the host's login shell reads the command, which need not be sh.
 // A probe that hangs (a dead mount, a stuck ssh) must not hang capacity.mjs and with it start.mjs: it counts as failed.
 const PROBE_TIMEOUT_MS = Number(process.env.FACTORY_PROBE_TIMEOUT_MS) || 30_000;   // the variable is for the tests
@@ -36,7 +37,7 @@ const cpu = num(kv.psi_cpu), mem = num(kv.psi_memory), io = num(kv.psi_io);
 const availGb = (num(kv.avail_kb) ?? 0) / 1e6, load1 = num(kv.load1) ?? 0, threads = num(kv.threads) ?? 1;
 const queue = { unit: num(kv.queue_unit) ?? 0, e2e: num(kv.queue_e2e) ?? 0 };
 // What the probe did not deliver. With any of it missing, nothing is known well enough to start a worker.
-const probeGaps = [...(kv.probe !== "end" ? ["no complete answer from the host"] : []), ...(num(kv.load1) === null ? ["load unknown"] : []), ...(num(kv.threads) > 0 ? [] : ["threads unknown"])];
+const probeGaps = [...(kv.probe !== "end" ? ["no complete answer from the host"] : []), ...(num(kv.load1) === null ? [kv.sysctl === "missing" ? "load unknown: sysctl is not on the PATH, it lives in /usr/sbin" : "load unknown"] : []),...(num(kv.threads) > 0 ? [] : ["threads unknown"])];
 const probeFailed = probeGaps.length ? [`probe failed (${probeGaps.join(", ")})`] : [];
 // Cores in use over the sample, by owner; null when the processes could not be sampled. Only `foreign` can hold a start.
 const cores = kv.procs === "ok" ? attribute(probe) : null;
@@ -102,6 +103,7 @@ const hot = pressure.length > 0;
 const notes = memKnown ? [] : ["available memory unknown on this host: memory rule skipped"];
 if (RUNNER === "orca" && statuses.includes("unknown")) notes.push(`${statuses.filter((x) => x === "unknown").length} recorded workers counted as live: state unavailable from orca`);
 const loadNotes = [
+  ...(kv.preview === "refused" ? [`hosts.frontAgent.preview.worktree "${previewDir}" is not counted as own: it is or holds "/", the home directory or one of the project's directories`] : []),
   ...(cores === null ? ["processes could not be sampled: foreign load unknown, its rule skipped"] : blind ? [`${blind}: foreign load unknown, its rule skipped`] : []),
   ...(foreignOver && !foreignHot ? [`foreign load ~${foreign.toFixed(1)} does not hold a start: load1 ${load1} is below ${factor.foreignMinLoad} x ${threads} threads`] : []),
 ];
@@ -180,7 +182,7 @@ const text = (list) => [...list, ...notes].join("; ") || "capacity available";
 // `suite` is `heavy` under its old name, so a handbook that only knows `suite` stays with the stricter class.
 const verdict = { host: host.name, suite: heavyVerdict, heavy: heavyVerdict, light: lightVerdict, readonly: roVerdict, capOnly, ...(waiting ? { measureAgainAt: new Date(Date.now() + 60e3).toISOString() } : {}), caps: { suite: state.suiteMax, readonly: state.readonlyMax, calibration: CAL.mode }, gateUnitSlots: slots.unit, gateE2eSlots: slots.e2e, reason: text(reasons), lightReason: text(lightReasons),
   foreignLoad: round1(foreign), unknownLoad: round1(cores?.unknown), ...(loadNotes.length ? { loadNote: loadNotes.join("; ") } : {}),
-  measured: { cpuAvg10: cpu, memAvg10: mem, ioAvg10: io, load1: num(kv.load1), threads, availGb: Number(availGb.toFixed(1)), suite, readonly, queue, foreign: round1(foreign), unknown: round1(cores?.unknown), own: round1(cores?.own), limits: { heavyLoad: round1(threads * factor.heavy), lightLoad: round1(threads * factor.light), cpuAvg10: t.cpu, lightCpuAvg10: t.lightCpu, foreign: round1(threads * factor.foreignMax), foreignMinLoad: round1(threads * factor.foreignMinLoad), lightUnattributed: round1(threads * factor.unattributedMax) }, recentTimeouts, quota, history: state.history.slice(-5) } };
+  measured: { cpuAvg10: cpu, memAvg10: mem, ioAvg10: io, load1: num(kv.load1), threads: num(kv.threads), availGb: Number(availGb.toFixed(1)), suite, readonly, queue, foreign: round1(foreign), unknown: round1(cores?.unknown), own: round1(cores?.own), limits: { heavyLoad: round1(threads * factor.heavy), lightLoad: round1(threads * factor.light), cpuAvg10: t.cpu, lightCpuAvg10: t.lightCpu, foreign: round1(threads * factor.foreignMax), foreignMinLoad: round1(threads * factor.foreignMinLoad), lightUnattributed: round1(threads * factor.unattributedMax) }, recentTimeouts, quota, history: state.history.slice(-5) } };
 journal("capacity", "controller", { host: host.name, note: `heavy ${heavyVerdict}, light ${lightVerdict}, readonly ${roVerdict}, cap ${state.suiteMax}`, heavy: heavyVerdict, light: lightVerdict, readonly: roVerdict, ...(probeFailed.length ? { reason: probeFailed[0] } : {}), load1: num(kv.load1), cpu, mem, avail_gb: verdict.measured.availGb, queue: queue.unit + queue.e2e, foreign: round1(foreign), unknown: round1(cores?.unknown) });
 console.log(JSON.stringify(process.argv.includes("--verbose") ? verdict : { ...verdict, measured: undefined }));
 
