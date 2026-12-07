@@ -22,6 +22,7 @@
         "skills/in-progress/chief-of-staff",
         "skills/in-progress/claude-handoff",
         "skills/in-progress/loop-me",
+        "skills/in-progress/perfect-docs",
         "skills/in-progress/setup-ts-deep-modules",
         "skills/in-progress/software-factory",
         "skills/in-progress/writing-beats",
@@ -56,14 +57,14 @@
     "code-review": {
       "source": "mattpocock",
       "path": "skills/engineering/code-review",
-      "commit": "3da8c01116264675eeefbd6e9d59c734de9095cc",
-      "tree": "fee7bb5fdddc069d58cbea09b2c36b5a859eac05"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "6d6cf9478ad19b95ad74071570d8298edc748fcc"
     },
     "codebase-design": {
       "source": "mattpocock",
       "path": "skills/engineering/codebase-design",
-      "commit": "d80fa0f4ebe0c5714af0adf8670336065233ecc6",
-      "tree": "07ba1cd60efc12d0d3a083005c1d9651cf15e39a"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "4cbe1c131e1ea54109cb1e4e5f3c505810db6606"
     },
     "diagnosing-bugs": {
       "source": "mattpocock",
@@ -74,8 +75,8 @@
     "domain-modeling": {
       "source": "mattpocock",
       "path": "skills/engineering/domain-modeling",
-      "commit": "d80fa0f4ebe0c5714af0adf8670336065233ecc6",
-      "tree": "ea30ee454ba264543dbe40737973b1a5afb9f0e6"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "6e2e1a485c9806f700102f7da1a5b0fa8a851dda"
     },
     "grill-with-docs": {
       "source": "mattpocock",
@@ -86,32 +87,32 @@
     "grilling": {
       "source": "mattpocock",
       "path": "skills/productivity/grilling",
-      "commit": "95249b0b49782349740fd9b8c6ce32b4e59e497a",
-      "tree": "28aceb4c9567b985cb47f7db88cf23c9f33af8b8"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "cc8ff87b358cf0330007c7538574bc274154869a"
     },
     "handoff": {
       "source": "mattpocock",
       "path": "skills/productivity/handoff",
-      "commit": "0f5e033ebc47b142f5ffa56a582ede6d9d9bada3",
-      "tree": "ce24892bd2d4b9e7fd5ac9b95c03175e18bef388"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "44fecd2acde867438e5373f50921487af6313a83"
     },
     "prototype": {
       "source": "mattpocock",
       "path": "skills/engineering/prototype",
-      "commit": "321658273cb1d20b76026717d027d505790106d4",
-      "tree": "e41d92e171f074a2b6887d8f6faca4a15c83d1ca"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "8772a89f74943327faafd692747b6cd778af7cca"
     },
     "retro": {
       "source": "mattpocock",
       "path": "skills/engineering/retro",
-      "commit": "a7d038f6bf7f01b516408e95e2fb56e0b338fa6f",
-      "tree": "335c1862a43da9d629abafdb79ca0c0de118be08"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "b7bdff12ff1cf78179978ea0d316cff643b0cbc7"
     },
     "setup-matt-pocock-skills": {
       "source": "mattpocock",
       "path": "skills/engineering/setup-matt-pocock-skills",
-      "commit": "59db609eb1e18aaf59b63284d0e52255aff0c63c",
-      "tree": "b644b684781fd5baae57f6be000a180a4d4448d7"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "131dbe69c098a7de16ab3f765d293db1fcc1324a"
     },
     "tdd": {
       "source": "mattpocock",
@@ -128,14 +129,14 @@
     "to-tickets": {
       "source": "mattpocock",
       "path": "skills/engineering/to-tickets",
-      "commit": "9e2abf8611a345efbf779aacb171cff015bcdeb6",
-      "tree": "2dee20ad722a31c04ededf9f2d83842473573045"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "bf9012dd0781987ec693a52e3820f0dffc954824"
     },
     "wayfinder": {
       "source": "mattpocock",
       "path": "skills/engineering/wayfinder",
-      "commit": "7739eaed7f8f3915437a8def198a6d0d7206dbc7",
-      "tree": "25da74eadc3e388b2f2a2cc716f3d44b2fb9dfe0"
+      "commit": "3e16bfae7f8810fc16e49adce5e7fe0773c79762",
+      "tree": "c07afab997657c6a95f4a26bc335d6bc431e81a9"
     },
     "writing-for-agents": {
       "source": "mattpocock",
