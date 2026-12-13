@@ -10,12 +10,13 @@
 //   - the file has run longer than AF_TEST_MAX_MINUTES (default 20).
 // Once the file's process is gone, whatever it left running is stopped and its temp directory removed. Then this process ends.
 //
-// What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (still
-// leading its own group), processes whose command line names a path under the file's temp directory, and processes that work in it (they were started with a relative path). Its input is the
+// What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (same pid
+// and start time, and still leading its own group), processes whose command line names a path under the file's temp directory, and processes that work in it (they were started with a relative path). Its input is the
 // environment, not the command line, so that it is not itself taken for a process of the test.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { ledgerEntries, rows as processes } from "./procs.mjs";
 
 const { file, scratch, maxMs, runner, underTest } = JSON.parse(process.env.AF_WATCH);
 const start = Date.now();
@@ -25,9 +26,7 @@ const REPORT_GRACE_MS = 10_000;   // test/run.mjs is alive: it looks first, so t
 const RUNNER = /^\S*node(js)?\s(.*\s)?--test(\s|=|$)/;   // `node --test`: the process that starts the next test file
 const PART_OF_RUN = /(^|\s)--test(\s|=|$)|test[/\\]run\.mjs|(^|[\s/])npm(-cli\.js)?(\s+run)?\s+test\b/;
 
-const psRows = () => new Map(spawnSync("ps", ["-axww", "-o", "pid=,ppid=,pgid=,lstart=,command="], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout.split("\n")
-  .map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(l)).filter(Boolean)
-  .map((m) => [+m[1], { pid: +m[1], ppid: +m[2], pgid: +m[3], since: m[4], command: m[5] }]));
+const psRows = () => new Map(processes().map((r) => [r.pid, r]));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 const names = (command, dir) => command.includes(`${dir}${path.sep}`) || command.endsWith(dir) || command.includes(`${dir} `);
 const inside = (p) => p === scratch || p.startsWith(`${scratch}${path.sep}`);
@@ -75,7 +74,7 @@ function stopAll() {
     for (const pid of working()) doomed.add(pid);
     let ledger = "";
     try { ledger = fs.readFileSync(`${scratch}.pids`, "utf8"); } catch { /* none */ }
-    for (const pid of ledger.split("\n").map(Number)) if (pid && rows.get(pid)?.pgid === pid) doomed.add(pid);   // as test/run.mjs does
+    for (const e of ledgerEntries(ledger)) { const r = rows.get(e.pid); if (r && r.since === e.since && r.pgid === e.pid) doomed.add(e.pid); }   // as test/run.mjs does
     doomed.delete(process.pid); doomed.delete(file);
     if (!doomed.size) return;
     // A group only when its leader is one of them: every process in it was started by that leader.

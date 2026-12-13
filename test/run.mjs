@@ -12,6 +12,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { ledgerEntries, rows as processes } from "./support/procs.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const outer = fs.realpathSync(os.tmpdir());
@@ -53,13 +54,14 @@ child.on("exit", (code, signal) => {
   const procs = stopUnder(root);
   for (const r of procs) problems.push(`a process of this run is still alive (pid ${r.pid}): ${r.command.slice(0, 160)}`);
   // Processes a test file started with spawnBackground are listed in <scratch>.pids; a file that ended normally removed its list.
-  // They are group leaders (detached): only a pid that still leads its own group is stopped, so a reused pid is left alone.
+  // They are group leaders (detached): only the process with the pid and start time noted, still leading its own group, is stopped,
+  // so a reused pid is left alone.
   let left = [];
   try { left = fs.readdirSync(root); } catch { /* already gone */ }
-  const rows = psRows();
+  const rows = processes();
   for (const f of left.filter((n) => n.endsWith(".pids"))) {
-    for (const pid of fs.readFileSync(path.join(root, f), "utf8").split("\n").filter(Boolean).map(Number)) {
-      const r = rows.find((x) => x.pid === pid && x.pgid === pid);
+    for (const { pid, since } of ledgerEntries(fs.readFileSync(path.join(root, f), "utf8"))) {
+      const r = rows.find((x) => x.pid === pid && x.since === since && x.pgid === pid);
       if (!r) continue;
       try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ }
       problems.push(`a process a test file started is still alive (pid ${pid}): ${r.command.slice(0, 160)}`);

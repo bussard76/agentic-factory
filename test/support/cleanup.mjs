@@ -25,6 +25,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after } from "node:test";
+import { ledgerLine, startOf } from "./procs.mjs";
 
 let scratch = process.env.AF_TEST_SCRATCH;
 const owner = !(scratch && fs.existsSync(scratch));   // a child that imports this too (a probe script) shares its parent's scratch
@@ -37,8 +38,8 @@ export const scratchDir = scratch;
 
 const made = new Set();          // top-level names made through tempDir()
 const undo = [];                 // onCleanup callbacks
-const tracked = new Set();       // pids started through spawnBackground
-const ledger = `${scratch}.pids`;   // the same pids in a file beside the scratch directory: what the runner stops if this process is killed outright
+const tracked = new Map();       // pid -> start time, of what spawnBackground started
+const ledger = `${scratch}.pids`;   // the same, in a file beside the scratch directory: what the runner stops if this process is killed outright
 const expected = new Set();      // directories under which background processes are expected
 
 export function tempDir(prefix) {
@@ -57,7 +58,8 @@ export function expectBackground(dir) { expected.add(path.resolve(dir)); }
 
 export function spawnBackground(cmd, args = [], opts = {}) {
   const child = spawn(cmd, args, { stdio: "ignore", ...opts, detached: true });
-  if (child.pid) { tracked.add(child.pid); try { fs.appendFileSync(ledger, `${child.pid}\n`); } catch { /* the runner then cannot find it after a SIGKILL */ } }
+  const since = child.pid && startOf(child.pid);
+  if (since) { tracked.set(child.pid, since); try { fs.appendFileSync(ledger, ledgerLine(child.pid, since)); } catch { /* the runner then cannot find it after a SIGKILL */ } }
   child.unref();
   return child;
 }
@@ -81,7 +83,9 @@ function kill(rows, all) {
   for (const pid of doomed) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
   return doomed.size;
 }
-export function stop(child) { kill(psRows().filter((r) => r.pid === child.pid), psRows()); tracked.delete(child.pid); }
+// Still the process spawnBackground started under this pid, and not a later one.
+const isTracked = (pid) => tracked.has(pid) && startOf(pid) === tracked.get(pid);
+export function stop(child) { if (isTracked(child.pid)) kill(psRows().filter((r) => r.pid === child.pid), psRows()); tracked.delete(child.pid); }
 export function stopBackground(dir) { const all = psRows(); return kill(all.filter((r) => r.pid !== process.pid && names(r.command, path.resolve(dir))), all); }
 
 let finished = false;
@@ -91,7 +95,7 @@ function cleanup() {
   finished = true;
   for (const fn of undo) try { fn(); } catch (e) { problems.push(`cleanup callback failed: ${e?.message ?? e}`); }
   const all = psRows();
-  const mine = all.filter((r) => r.pid !== process.pid && (tracked.has(r.pid) || names(r.command, scratch)));
+  const mine = all.filter((r) => r.pid !== process.pid && (isTracked(r.pid) || names(r.command, scratch)));
   const stray = mine.filter((r) => !tracked.has(r.pid) && ![...expected].some((d) => names(r.command, d)));
   for (const r of stray) problems.push(`a process was left running from the scratch directory (pid ${r.pid}): ${r.command.slice(0, 200)}`);
   kill(mine, all);
