@@ -127,7 +127,7 @@ while (fileSince !== undefined) {
   remember(now);
   looked();
   scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || clock();
-  // AF_TEST_DETACHED=1: the run is meant to outlive whoever started it (nohup, a daemonizing launcher). The other reasons stay.
+  // AF_TEST_DETACHED=1: the run is meant to outlive whoever started it (a launcher that backgrounds it and returns). The other reasons stay.
   if (!detached && (bornOrphan || (runner && !alive(runner)) || chain.some((c) => now.get(c.pid)?.ppid !== c.ppid))) reason = "the process that started the test run is gone";
   else if (scratchGoneSince && clock() - scratchGoneSince > SCRATCH_GONE_MS) reason = "its temp directory was removed";
   else if (maxMs && clock() - start > maxMs) reason = `it ran longer than ${Math.round(maxMs / 60000 * 100) / 100} minutes (AF_TEST_MAX_MINUTES)`;
