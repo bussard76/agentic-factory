@@ -1184,7 +1184,7 @@ const cloneDir = (h, c) => cloneDirOf(h, c.project.name);
 const laptopNote = (c) => {
   if (!hostsOf(c).some((h) => h.here)) return;
   const others = hostsOf(c).filter((h) => h.kind === "local" && !h.here).map((h) => h.name);
-  if (others.length) say(`Note: ${others.join(", ")} (kind local in the config) ${others.length > 1 ? "are" : "is"} the human's own machine, not this one: its clone, standard and Front side are set up by running update and start there. Nothing is done for it from here.`);
+  if (others.length) say(`Note: ${others.join(", ")} (kind local in the config) ${others.length > 1 ? "are" : "is"} the human's own machine, not this one: its clone, standard and Front side are set up by running update and start there; they are not touched from here.${others.includes(c.hosts.controller.host) ? " The config also names it as the Controller's host: start run here installs the Controller on this machine, not there." : ""}`);
 };
 // The one thing a person has to tell a machine: that a host with an ssh target it cannot resolve is itself.
 // True when `dir` is a clone (or worktree) of the repository this runs in: the same git common directory.

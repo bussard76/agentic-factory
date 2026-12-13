@@ -151,6 +151,7 @@ test("the Front agent scripts read the Controller on this machine directly: no s
   fs.writeFileSync(path.join(w.ctl, "status.md"), "## On main\nabc\n\n## Needs Test Human\n- a question\n\n## Problems\n");
   const t = spawnSync("node", [path.join(w.fa, "statuswatch.mjs")], { encoding: "utf8", env: w.live });
   assert.equal(t.status, 0, t.stdout + t.stderr);
+  assert.match(t.stdout, /NEEDS HUMAN: - a question/, "it read the status file and reported the change");
   assert.deepEqual(w.calls("ssh"), []);
   w.done();
 });
@@ -171,6 +172,23 @@ test("on the Controller's own machine the pi note reads this machine's settings,
   r = w.run("status", { PI_CODING_AGENT_DIR: pi }, "--json");
   assert.equal(JSON.parse(r.stdout).work.waivers.count, 1, r.stdout + r.stderr);
   assert.deepEqual(w.calls("ssh"), [], "ssh was never called");
+  w.done();
+});
+
+test("the note about the human's machine says what is left untouched, and says it when start installs that machine's Controller here", () => {
+  const w = world();
+  const c = w.readConfig();
+  c.hosts.workers.unshift({ name: "laptop", kind: "local", orcaRepoId: "r0", capacity: { suiteWorkersMax: 2, readOnlyWorkersMax: 2 } });
+  w.writeConfig(c);
+  assert.equal(w.run("update").status, 0);
+  let r = w.run("start");
+  assert.match(r.stdout, /Note: laptop .*not touched from here\./); assert.doesNotMatch(r.stdout, /Nothing is done|installs the Controller on this machine/);
+  c.hosts.controller.host = "laptop"; w.writeConfig(c);
+  fs.rmSync(w.ctl, { recursive: true, force: true });
+  r = w.run("start");
+  assert.match(r.stdout, /Note: laptop .*names it as the Controller's host: start run here installs the Controller on this machine, not there\./);
+  assert.ok(fs.existsSync(path.join(w.ctl, "gate.mjs")), "which is what happens");
+  assert.doesNotMatch(r.stdout, /Nothing is done/);
   w.done();
 });
 
@@ -341,7 +359,7 @@ test("a host is only taken for this machine when its clone is this repository he
   w.done();
 });
 
-test("a remote host's Controller directory is looked at over ssh with the real probe and rsync: a changed file is kept, the new one lands beside it, the rest is replaced", { skip: spawnSync("rsync", ["--version"]).status !== 0 }, () => {
+test("a remote host's Controller directory is looked at over ssh with the real probe and rsync: a changed file is kept, the new one lands beside it, the rest is replaced", { skip: !process.env.CI && spawnSync("rsync", ["--version"]).status !== 0 }, () => {
   const w = world({ marker: false });
   // An ssh that runs the command on this machine, real rsync through it (as untracked-standard.test.mjs does): the host is reachable, and not this machine.
   // (The one command it does not run is start's skills-and-load-log line: a logger started through it keeps this fake's pipe open.)

@@ -555,11 +555,7 @@ test("an older lib.mjs that `update` kept because it was edited still serves the
   }
 });
 
-test("the bundle copy puts ticket.mjs in place before lib.mjs, which imports it, locally and over ssh; the docs say what the code does", () => {
-  const cli = fs.readFileSync(CLI, "utf8");
-  // One copy routine for both (placeBundle), with ticket.mjs in its first batch; existing-project.test.mjs runs it and reads the order.
-  assert.match(cli, /const first = plan\.install\.filter\(\(rel\) => rel === "ticket\.mjs" /);
-  assert.match(cli, /copyOut\(fresh\)[^\n]*\|\| copyOut\(stage\)/);
+test("the handbook and the docs say what the ready check does", () => {
   const handbook = fs.readFileSync(path.join(ROOT, "controller/CONTROLLER.md"), "utf8");
   assert.match(handbook, /carry the line into every rewrite/);
   assert.match(handbook, /fast-lane or debt task needs its ticket/);
