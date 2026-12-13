@@ -209,7 +209,8 @@ for (const [what, inTerminal] of [
     const args = process.platform === "linux" ? ["-qec", inTerminal, "/dev/null"] : ["-q", "/dev/null", "/bin/sh", "-c", inTerminal];
     terminal = spawn("script", args, { cwd: "/", stdio: "ignore", env: { ...process.env, SHELL: "/bin/sh", LOOK_AT: scratch, PID_FILE: pidFile } });
     terminal.on("error", () => {});
-    try { pid = Number(await waitUntil(() => read(pidFile).trim(), { timeout: 8000, what: "a terminal" })); } catch { return t.skip("no `script` to open a terminal with"); }
+    // In CI a terminal that does not come up is a failure: a skip there would go unnoticed.
+    try { pid = Number(await waitUntil(() => read(pidFile).trim(), { timeout: 15_000, what: "a terminal (`script`)" })); } catch (e) { if (process.env.CI) throw e; return t.skip("no `script` to open a terminal with"); }
     child.kill("SIGKILL");
     await waitUntil(() => !fs.existsSync(scratch), { what: "the watchdog to clean up" });
     assert.ok(alive(pid), "the process in the terminal lives");
