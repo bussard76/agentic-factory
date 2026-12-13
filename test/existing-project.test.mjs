@@ -386,6 +386,22 @@ test("a hand edit that puts back the bytes of an earlier installed version is ke
   w.done();
 });
 
+test("doctor fails on a Controller config the scripts cannot load, says why, and still checks the Front directory", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  fs.appendFileSync(path.join(w.fa, "statuswatch.mjs"), "\n// stale\n");
+  const own = path.join(w.ctl, "factory.config.json");
+  for (const [text, why] of [['{"project":{"name":"demo"},"hosts":{},}', /is not valid JSON/], ["", /is not valid JSON/], ['{"project":{"name":"demo"}}', /lacks hosts/]]) {
+    fs.writeFileSync(own, text);
+    const r = w.run("doctor");
+    assert.equal(r.status, 1, `${text}: ${r.stdout}`);
+    assert.match(r.stdout, /MISSING Controller directory .*factory\.config\.json there /, text); assert.match(r.stdout, why, text);
+    assert.match(r.stdout, /MISSING Front agent directory .*statuswatch\.mjs/, `${text}: the Front directory is still compared`);
+  }
+  w.done();
+});
+
 test("update leaves the tracked factory.config.json's formatting alone, and does not write it at all when nothing changes", () => {
   const w = world();
   // A file as prettier keeps it: four spaces, a short array on one line, a one-line object, no final newline.

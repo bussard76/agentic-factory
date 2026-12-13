@@ -1010,17 +1010,18 @@ function doctor() {
   { const cl = cleanupStatus(c); if (cl.problem) bad(`cleanup: ${cl.problem}`); else if (cl.unknown) info("cleanup: the Controller's host did not answer, so it is not known whether the handbook calls cleanup with --apply"); else if (!cl.handbookInstalled) info("cleanup: not checked, no Controller handbook is installed yet (run start)"); else ok("cleanup: the handbook calls it with --apply and no removable work waits"); }
   // The installation must be one version: every script of the bundle is in the Controller directory (and the Front agent's) as the bundle has it,
   // and the Controller's own config, which start keeps whole when it was tuned there, is listed key by key.
-  try {
-    for (const d of destinations(c)) {
-      if (!fs.existsSync(`${d.bundle}/${d.bundle.endsWith("controller") ? "CONTROLLER.md" : "FRONT_AGENT.md"}`)) continue;
-      const p = placeBundle({ ...d, apply: false, read: ["factory.config.json"] });
-      if (p.unreachable || !p.dirExists) continue;
-      const code = p.stale;
-      if (code.length) bad(`${d.label} (${placeWhere(d.host, d.dir)}): ${code.length} script/code file(s) are not the version of this project's bundle (${code.slice(0, 5).join(", ")}${code.length > 5 ? ", …" : ""}): the installation mixes versions. Run \`agentic-factory start\``);
-      else ok(`${d.label}: every script/code file is the bundle's (one version)`);
-      if (p.kept.some((k) => k.rel === "factory.config.json")) { const diff = diffKeys(JSON.parse(p.texts["factory.config.json"]), JSON.parse(p.files.get("factory.config.json").toString("utf8"))); info(`the Controller's factory.config.json (${placeWhere(d.host, d.dir)}) was changed there and differs from the project's in ${diff.length} keys: ${diff.map((x) => x.key).join(", ")}. start keeps it whole; \`cp factory.config.json.new factory.config.json\` there takes the project's`); }
-    }
-  } catch { /* nothing to compare */ }
+  for (const d of destinations(c)) {
+    if (!fs.existsSync(`${d.bundle}/${d.bundle.endsWith("controller") ? "CONTROLLER.md" : "FRONT_AGENT.md"}`)) continue;
+    let p; try { p = placeBundle({ ...d, apply: false, read: ["factory.config.json"] }); } catch (error) { info(`${d.label}: not compared with the bundle (${error.message})`); continue; }
+    if (p.unreachable || !p.dirExists) continue;
+    const where = placeWhere(d.host, d.dir), code = p.stale;
+    if (code.length) bad(`${d.label} (${where}): ${code.length} script/code file(s) are not the version of this project's bundle (${code.slice(0, 5).join(", ")}${code.length > 5 ? ", …" : ""}): the installation mixes versions. Run \`agentic-factory start\``);
+    else ok(`${d.label}: every script/code file is the bundle's (one version)`);
+    if (p.missing.length) { bad(`${d.label} (${where}): factory.config.json there ${p.missing[0] === "(not valid JSON)" ? "is not valid JSON" : `lacks ${p.missing.join(", ")}`}, so the scripts cannot run: repair it, or take the project's copy (${d.bundle}/factory.config.json)`); continue; }
+    if (!p.kept.some((k) => k.rel === "factory.config.json")) continue;
+    const diff = diffKeys(JSON.parse(p.texts["factory.config.json"]), JSON.parse(p.files.get("factory.config.json").toString("utf8")));
+    info(`the ${d.label.replace(/ directory$/, "")}'s factory.config.json (${where}) was changed there and differs from the project's in ${diff.length} keys: ${diff.map((x) => x.key).join(", ")}. start keeps it whole; \`cp factory.config.json.new factory.config.json\` there takes the project's`);
+  }
   if (!heartbeatOn(c) && c.hosts.controller.heartbeat === false) info("heartbeat off (hosts.controller.heartbeat is false): you wake the Controller yourself");
   { const s = staleLimit(c); if (s.note) info(`stale limit: ${s.note}`); }
   if (!["terminal", "orca-bot"].includes(frontKind(c))) bad(`hosts.frontAgent.kind "${frontKind(c)}" (terminal or orca-bot)`);
