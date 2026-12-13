@@ -147,6 +147,26 @@ test("on the Controller's own machine the pi note reads this machine's settings,
   w.done();
 });
 
+test("a readyCheck the project switched to enforce is not claimed for a tuned Controller config that start kept: doctor and status say what the Controller runs on", () => {
+  const w = world();
+  const c = w.readConfig(); c.steering.readyCheck = "warn"; w.writeConfig(c);
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const own = path.join(w.ctl, "factory.config.json"), tuned = JSON.parse(fs.readFileSync(own, "utf8"));
+  tuned.hosts.workers[0].capacity.suiteWorkersMax = 9;
+  fs.writeFileSync(own, JSON.stringify(tuned, null, 2) + "\n");
+  c.steering.readyCheck = "enforce"; w.writeConfig(c);
+  fs.mkdirSync(path.join(w.project, "docs/tasks"), { recursive: true });
+  fs.writeFileSync(path.join(w.project, "docs/tasks/T01-x.md"), "# T01: x\n\nStatus: ready\n");
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const said = /steering\.readyCheck is enforce in the project, but warn in the Controller's own factory\.config\.json, which start keeps, so the Controller still takes them/;
+  assert.match(w.run("doctor").stdout, said);
+  const s = JSON.parse(w.run("status", {}, "--json").stdout);
+  assert.match(s.hints.join("\n"), said);
+  w.done();
+});
+
 test("a remote host that is not this machine is reported as before: update exits 1, doctor misses ssh, start fails its copy", () => {
   for (const marker of [false, "copied"]) {
     const w = world({ minimal: true, marker: false });
