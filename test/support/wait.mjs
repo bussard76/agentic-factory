@@ -9,6 +9,7 @@
 //
 // AF_TEST_TIMEOUT_SCALE=<number> pins the factor (1 = no stretch, for a quiet machine or to see the bare numbers).
 // Without it the factor is 1 plus the 1-minute load average per CPU, so an idle machine gets 1 and a load of 25 on 10 CPUs gets 3.5.
+// It stops at 4: processes left behind raise the load themselves, and a bound must not grow with the thing it is there to end.
 import os from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -17,7 +18,7 @@ import path from "node:path";
 export function factor() {
   const pinned = Number(process.env.AF_TEST_TIMEOUT_SCALE);
   if (Number.isFinite(pinned) && pinned > 0) return pinned;
-  return 1 + os.loadavg()[0] / Math.max(1, os.cpus().length);
+  return Math.min(4, 1 + os.loadavg()[0] / Math.max(1, os.cpus().length));
 }
 export const scaled = (ms) => Math.round(ms * factor());
 
