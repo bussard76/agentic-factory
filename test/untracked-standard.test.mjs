@@ -624,8 +624,9 @@ test("a hooks directory that is a link to git's own never makes a generated hook
   fs.symlinkSync(".git/hooks", path.join(h.project, ".githooks"));
   // So that a hook that does call itself cannot run away: every installed hook counts the levels above it and stops at a few.
   const stop = 'AF_HOOK_DEPTH=$((${AF_HOOK_DEPTH:-0}+1)); export AF_HOOK_DEPTH; [ "$AF_HOOK_DEPTH" -le 6 ] || { echo "HOOK-RECURSION $0" >&2; exit 97; }\n';
-  for (const name of fs.readdirSync(hooks).filter((n) => !/\.(sample|mjs)$/.test(n))) {
-    const f = path.join(hooks, name), text = fs.readFileSync(f, "utf8");
+  // Also in the copies under .git/factory/hooks: post-checkout reinstalls every changed hook from there.
+  for (const dir of [hooks, path.join(h.project, ".git/factory/hooks")]) for (const name of fs.readdirSync(dir).filter((n) => !/\.(sample|mjs)$/.test(n))) {
+    const f = path.join(dir, name), text = fs.readFileSync(f, "utf8");
     fs.writeFileSync(f, text.replace("\n", `\n${stop}`));
   }
   // and its whole process group is killed after a few seconds
@@ -637,10 +638,13 @@ test("a hooks directory that is a link to git's own never makes a generated hook
   });
   fs.writeFileSync(path.join(h.project, "a.txt"), "a\n");
   // post-checkout; post-index-change and reference-transaction (passed through, by exec); pre-commit, commit-msg; pre-push
+  const capped = () => fs.readdirSync(hooks).filter((n) => !/\.(sample|mjs)$/.test(n) && fs.readFileSync(path.join(hooks, n), "utf8").includes("HOOK-RECURSION")).length;
+  const count = capped();
   for (const args of [["checkout", "-q", "-b", "agents/t1"], ["add", "a.txt"], ["commit", "-qm", "a"], ["push", "-q", "origin", "agents/t1"]]) {
     const r = await git(...args);
     assert.doesNotMatch(r.out, /HOOK-RECURSION/, `git ${args[0]}`);
     assert.equal(r.status, 0, `git ${args.join(" ")} (${r.signal}): ${r.out}`);
+    assert.equal(capped(), count, `the depth cap is still in every hook after git ${args[0]}`);
   }
   h.done();
 });
