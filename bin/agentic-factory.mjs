@@ -762,12 +762,12 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
     }
     // 2. The files, then a look at what is there now, and only then the record: it must never say "installed" for a file that is not.
     const put = (root, rel, bytes, mode) => { const to = path.join(root, rel); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, bytes, { mode }); };
-    // A file that is not there yet goes first: a script installed next to it may import it in its new version (lib.mjs imports
-    // ticket.mjs), and a heartbeat that runs during the copy must find it.
-    const added = plan.install.filter((rel) => (probe.files[rel] ?? null) === null);
-    for (const rel of plan.install) put(added.includes(rel) ? fresh : stage, rel, files.get(rel), fs.statSync(path.join(bundle, rel)).mode & 0o777);
+    // What the other scripts import goes first, so that a heartbeat that runs during the copy finds it: ticket.mjs (lib.mjs
+    // imports it) and every file that is not there yet (a script may import it in its new version).
+    const first = plan.install.filter((rel) => rel === "ticket.mjs" || (probe.files[rel] ?? null) === null);
+    for (const rel of plan.install) put(first.includes(rel) ? fresh : stage, rel, files.get(rel), fs.statSync(path.join(bundle, rel)).mode & 0o777);
     for (const k of plan.kept) put(stage, `${k.rel}.new`, files.get(k.rel), 0o644);
-    plan.error = (added.length ? copyOut(fresh) : "") || copyOut(stage);
+    plan.error = (first.length ? copyOut(fresh) : "") || copyOut(stage);
     if (plan.error) return plan;
     const after = probeDest(host, dir, [...files.keys()], []);
     const stale = [...files.keys()].filter((rel) => !isEditable(bundle, rel) && (after?.files?.[rel] ?? null) !== hash16(files.get(rel)));

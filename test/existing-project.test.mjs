@@ -296,8 +296,11 @@ test("a remote host's Controller directory is looked at over ssh with the real p
   const w = world({ marker: false });
   // An ssh that runs the command on this machine, real rsync through it (as untracked-standard.test.mjs does): the host is reachable, and not this machine.
   // (The one command it does not run is start's skills-and-load-log line: a logger started through it keeps this fake's pipe open.)
-  fs.writeFileSync(path.join(w.bin, "ssh"), '#!/bin/bash\nwhile [ "$1" = "-o" ] || [ "$1" = "-F" ]; do shift 2; done\nshift\ncase "$*" in *loadlog.sh*) echo ok; exit 0;; esac\nexec bash -c "$*"\n', { mode: 0o755 });
-  fs.rmSync(path.join(w.bin, "rsync"));
+  // (rsync on Linux calls it with `-l <user> <host>`, the macOS one with `<user>@<host>`.)
+  fs.writeFileSync(path.join(w.bin, "ssh"), '#!/bin/bash\nwhile [ "$1" = "-o" ] || [ "$1" = "-F" ] || [ "$1" = "-l" ]; do shift 2; done\nshift\ncase "$*" in *loadlog.sh*) echo ok; exit 0;; esac\nexec bash -c "$*"\n', { mode: 0o755 });
+  // rsync is the real one; this notes what each call copies, so the order of the copies can be seen.
+  const rsync = spawnSync("sh", ["-c", "command -v rsync"], { encoding: "utf8" }).stdout.trim(), copies = path.join(w.base, "copies.txt");
+  fs.writeFileSync(path.join(w.bin, "rsync"), `#!/bin/bash\n[ -d "\${@: -2:1}" ] && echo $(ls "\${@: -2:1}") >> '${copies}'\nexec '${rsync}' "$@"\n`, { mode: 0o755 });
   assert.equal(w.run("update").status, 0);
   let r = w.run("start");
   assert.equal(r.status, 0, r.stdout + r.stderr);
@@ -318,6 +321,15 @@ test("a remote host's Controller directory is looked at over ssh with the real p
   assert.match(fs.readFileSync(path.join(w.ctl, "heartbeat.mjs"), "utf8"), /a newer heartbeat/, "a file nobody changed there is replaced");
   assert.equal(fs.readFileSync(path.join(w.ctl, "lib.mjs"), "utf8"), fs.readFileSync(path.join(w.project, ".factory/controller/lib.mjs"), "utf8"), "code is replaced on a remote host too");
   assert.ok(fs.readdirSync(w.ctl).some((n) => /^lib\.mjs\.backup-/.test(n) && /ours, on the server/.test(fs.readFileSync(path.join(w.ctl, n), "utf8"))), "and the project's copy is saved there");
+  // What the installed scripts may import goes first: ticket.mjs (lib.mjs imports it) and any file that is not there yet.
+  for (const f of ["ticket.mjs", "lib.mjs"]) fs.appendFileSync(path.join(w.project, ".factory/controller", f), "\n// newer\n");
+  fs.rmSync(path.join(w.ctl, "findings.mjs"));
+  fs.rmSync(copies);
+  assert.equal(w.run("start").status, 0);
+  const batches = fs.readFileSync(copies, "utf8").split("\n").map((l) => l.split(" "));
+  const first = batches.findIndex((b) => b.includes("ticket.mjs")), then = batches.findIndex((b) => b.includes("lib.mjs"));
+  assert.ok(first >= 0 && first < then, `ticket.mjs is copied before lib.mjs: ${first}, ${then}`);
+  assert.ok(batches[first].includes("findings.mjs"), "and so is a file that was not there");
   w.done();
 });
 
@@ -372,8 +384,9 @@ test("update leaves the tracked factory.config.json's formatting alone, and does
   assert.deepEqual(kept.slice(0, 6), text.split("\n").slice(0, 6));
   // Nothing changes now: the file is not written (its modification time stays where a test put it).
   const past = new Date(Date.now() - 3_600_000); fs.utimesSync(w.configFile, past, past);
+  const set = fs.statSync(w.configFile).mtimeMs;   // read back: a file system may not hold the time to the millisecond it was given
   assert.equal(w.run("update", { FACTORY_TODAY: "2030-01-02" }).status, 0);
-  assert.equal(fs.statSync(w.configFile).mtimeMs, past.getTime(), "not rewritten");
+  assert.equal(fs.statSync(w.configFile).mtimeMs, set, "not rewritten");
   assert.equal(fs.readFileSync(w.configFile, "utf8"), after);
   w.done();
 });
