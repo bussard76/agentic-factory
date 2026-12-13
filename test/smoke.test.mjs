@@ -168,12 +168,12 @@ test("agent entry questions, answers, status and start in an isolated home", asy
     const calls = path.join(base, "calls");
     fs.writeFileSync(fakeOrca, `#!/bin/sh\nif [ "$1" = terminal ] && [ "$2" = create ]; then printf '%s\\n' "$@" > '${calls}.orca'; printf '%s\\n' '{"ok":true}'; else printf '%s\\n' '{"result":{"terminals":[]}}'; fi\n`, { mode: 0o755 });
     // The fake rsync really copies into a fake remote home, and the fake ssh runs the placement probe there: the placement checks what arrived.
-    const rhome = path.join(base, "rhome"); fs.mkdirSync(rhome);
-    fs.writeFileSync(path.join(bin, "rsync"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}.rsync'\ncase "$*" in *bad:*) echo 'rsync: boom' >&2; exit 23;; esac\nsrc=$(printf '%s\\n' "$@" | tail -n 2 | head -n 1); dst=$(printf '%s\\n' "$@" | tail -n 1); d=\${dst#*:}; case "$d" in "~/"*) d='${rhome}'/\${d#\\~/};; esac\nmkdir -p "$d" && cp -R "$src". "$d"\n`, { mode: 0o755 });
+    const rhome = path.join(base, "rhome"), rhome2 = path.join(base, "rhome2"); fs.mkdirSync(rhome); fs.mkdirSync(rhome2);   // one home per fake host
+    fs.writeFileSync(path.join(bin, "rsync"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}.rsync'\ncase "$*" in *bad:*) echo 'rsync: boom' >&2; exit 23;; esac\nsrc=$(printf '%s\\n' "$@" | tail -n 2 | head -n 1); dst=$(printf '%s\\n' "$@" | tail -n 1); d=\${dst#*:}; case "$d" in "~/"*) case "$dst" in fake2:*) h='${rhome2}';; *) h='${rhome}';; esac; d="$h"/\${d#\\~/};; esac\nmkdir -p "$d" && cp -R "$src". "$d"\n`, { mode: 0o755 });
     // start schedules the status watch on this machine: a test must never reach the real crontab.
     fs.writeFileSync(path.join(bin, "crontab"), "#!/bin/sh\n[ \"$1\" = -l ] && exit 0\ncat > /dev/null\n", { mode: 0o755 });
     fs.writeFileSync(path.join(bin, "launchctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    fs.writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\ncase "$*" in *'input-type=module'*) dir=$(printf '%s' "$*" | sed "s/.*' '//; s/'\\$//"); HOME='${rhome}' exec node --input-type=module - "$dir";; *'| crontab -'*) printf '%s\\n' "$*" >> '${calls}.ssh'; printf 'added\\n';; *'printf '*) printf '/remote/home\\n';; *) printf '%s\\n' "$*" >> '${calls}.ssh'; printf 'ok\\n';; esac\n`, { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\ncase "$*" in *fake2*'input-type=module'*) dir=$(printf '%s' "$*" | sed "s/.*' '//; s/'\\$//"); HOME='${rhome2}' exec node --input-type=module - "$dir";; *'input-type=module'*) dir=$(printf '%s' "$*" | sed "s/.*' '//; s/'\\$//"); HOME='${rhome}' exec node --input-type=module - "$dir";; *'| crontab -'*) printf '%s\\n' "$*" >> '${calls}.ssh'; printf 'added\\n';; *'printf '*) printf '/remote/home\\n';; *) printf '%s\\n' "$*" >> '${calls}.ssh'; printf 'ok\\n';; esac\n`, { mode: 0o755 });
     config.hosts.workers = [{ name: "remote", kind: "remote", ssh: "fake", projectsDir: "~/projects", orcaEnvironment: "saved-server" }]; config.hosts.controller.host = "remote";
     fs.writeFileSync(path.join(project, "factory.config.json"), JSON.stringify(config));
     r = spawnSync("node", [CLI, "start"], { cwd: project, encoding: "utf8", env: { ...env, FACTORY_SKIP_ORCA: "0", ORCA_CLI_COMMAND: fakeOrca } });
@@ -193,6 +193,7 @@ test("agent entry questions, answers, status and start in an isolated home", asy
     assert.equal(r.status, 0, r.stdout + r.stderr); assert.match(r.stdout, /Gate on other: ~\/controller\/gate \(this project's own\)/);
     assert.match(fs.readFileSync(`${calls}.ssh`, "utf8"), /fake2 mkdir -p ~\/controller/);
     assert.match(fs.readFileSync(`${calls}.rsync`, "utf8"), / fake2:~\/controller\//);
+    assert.deepEqual(fs.readdirSync(path.join(rhome2, "controller"), { recursive: true }).sort(), [".factory-installed.json", "factory.config.json", "gate", "gate.mjs"], "the other worker host gets the gate, its config and the record, nothing else of the bundle");
     // doctor checks it per host
     const sshReal = fs.readFileSync(path.join(bin, "ssh"), "utf8");
     fs.writeFileSync(path.join(bin, "ssh"), `#!/bin/sh\ncase "$*" in *"fake2"*"/gate ]"*) ;; *"/gate ]"*) echo ok;; *"echo ok"*) echo ok;; esac\n`, { mode: 0o755 });
