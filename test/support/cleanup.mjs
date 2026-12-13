@@ -25,7 +25,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after } from "node:test";
-import { ledgerLine, rows, rowsRetried, startOf } from "./procs.mjs";
+import { ledgerLine, orphaned, rows, rowsRetried, startOf } from "./procs.mjs";
 
 let scratch = process.env.AF_TEST_SCRATCH;
 const owner = !(scratch && fs.existsSync(scratch));   // a child that imports this too (a probe script) shares its parent's scratch
@@ -94,7 +94,12 @@ function cleanup() {
   finished = true;
   for (const fn of undo) try { fn(); } catch (e) { problems.push(`cleanup callback failed: ${e?.message ?? e}`); }
   const listed = rowsRetried(), all = listed ?? [];
-  const mine = all.filter((r) => r.pid !== process.pid && (isTracked(r.pid) || names(r.command, scratch)));
+  // What names the directory is this file's when it descends from it, or is an orphan: not another's shell or tool that merely looks
+  // there (procs.mjs; watchdog.mjs applies the same after the file). The run's own terminal counts here, since what a test leaves
+  // behind in it has it too. An orphan that a Linux subreaper adopted is not known as one here: the watchdog stops it afterwards.
+  const at = new Map(all.map((r) => [r.pid, r])), tty = at.get(process.pid)?.tty;
+  const descends = (r) => { for (let i = 0; r && i < 64; i++, r = at.get(r.ppid)) if (r.ppid === process.pid) return true; return false; };
+  const mine = all.filter((r) => r.pid !== process.pid && (isTracked(r.pid) || (names(r.command, scratch) && (descends(r) || orphaned(r, 1, tty)))));
   const stray = mine.filter((r) => !tracked.has(r.pid) && ![...expected].some((d) => names(r.command, d)));
   for (const r of stray) problems.push(`a process was left running from the scratch directory (pid ${r.pid}): ${r.command.slice(0, 200)}`);
   kill(mine, all);

@@ -11,13 +11,13 @@
 // Once the file's process is gone, whatever it left running is stopped and its temp directory removed. Then this process ends.
 //
 // What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (same pid
-// and start time, and still leading its own group), and processes without a controlling terminal whose command line names a path under
+// and start time, and still leading its own group), and orphans without a controlling terminal whose command line names a path under
 // the file's temp directory or that work in it (they were started with a relative path). Its input is the
 // environment, not the command line, so that it is not itself taken for a process of the test.
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { ledgerEntries, rows, rowsRetried } from "./procs.mjs";
+import { ledgerEntries, orphaned, rows, rowsRetried } from "./procs.mjs";
 
 const { file, testFile, scratch, maxMs, runner, underTest, detached, log, sign } = JSON.parse(process.env.AF_WATCH);
 // Times are read from the monotonic clock: a wall clock that jumps (a forward correction, a laptop's sleep) ends no file.
@@ -87,11 +87,13 @@ function stopAll() {
     if (!rows) return false;
     remember(rows);
     const doomed = new Set([...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid));
-    // A command line that names the directory, or work in it, does not alone make a process with a terminal one of the run: that is
-    // what somebody looking around has (a shell, an editor, a pager). What the file started and was seen is in the list already,
-    // terminal or not.
-    for (const r of rows.values()) if (!r.tty && names(r.command, scratch)) doomed.add(r.pid);
-    for (const pid of working()) if (rows.get(pid) && !rows.get(pid).tty) doomed.add(pid);
+    // A command line that names the directory, or work in it, does not alone make a process one of the run: somebody looking
+    // around does both (a person's shell or pager, an agent's tool shell). What the file started and was seen is in the list
+    // already; of the rest only an orphan without a terminal counts. Children of such an orphan follow in the next round.
+    // The reaper is where this process went when the file ended (a Linux subreaper, else 1).
+    const me = rows.get(process.pid), reaper = me && me.ppid !== file ? me.ppid : 1;
+    for (const r of rows.values()) if (orphaned(r, reaper) && names(r.command, scratch)) doomed.add(r.pid);
+    for (const pid of working()) if (rows.get(pid) && orphaned(rows.get(pid), reaper)) doomed.add(pid);
     let ledger = "";
     try { ledger = fs.readFileSync(`${scratch}.pids`, "utf8"); } catch { /* none */ }
     for (const e of ledgerEntries(ledger)) { const r = rows.get(e.pid); if (r && r.since === e.since && r.pgid === e.pid) doomed.add(e.pid); }   // as test/run.mjs does

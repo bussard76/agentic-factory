@@ -221,9 +221,10 @@ test("AF_TEST_MAX_MINUTES=0 switches the time limit off", async () => {
 
 // --- somebody's terminal in the temp directory -------------------------------------------------------
 // what somebody does to look around, in a terminal outside the run: changes into the run's directory, or reads a file in it
+// The process in question is one whose parent has ended (`( ... & )`), so that only its terminal speaks for it.
 for (const [what, inTerminal] of [
-  ["only works in the temp directory", 'cd "$LOOK_AT" && echo $$ > "$PID_FILE" && exec sleep 30'],
-  ["only names a file in the temp directory", 'echo $$ > "$PID_FILE" && exec tail -f "$LOOK_AT/notes"'],
+  ["only works in the temp directory", 'cd "$LOOK_AT" && (sleep 30 & echo $! > "$PID_FILE"); exec sleep 31'],
+  ["only names a file in the temp directory", '(tail -f "$LOOK_AT/notes" & echo $! > "$PID_FILE"); exec sleep 31'],
 ]) test(`a process with a terminal of its own that ${what} is left alone`, async (t) => {
   const run = inner(`fs.writeFileSync(path.join(process.env.AF_TEST_SCRATCH, "notes"), ""); ready(process.env.AF_TEST_SCRATCH); spawnSync("sleep", ["60"]);`);
   const child = spawn(process.execPath, ["--test", run.file], { env: runEnv({ TMPDIR: run.outer, AF_TEST_WATCHDOG_SIGN: run.sign }), stdio: "ignore" });
@@ -240,6 +241,50 @@ for (const [what, inTerminal] of [
     await waitUntil(() => !fs.existsSync(scratch), { what: "the watchdog to clean up" });
     assert.ok(alive(pid), "the process in the terminal lives");
   } finally { child.kill("SIGKILL"); terminal?.kill("SIGKILL"); if (pid) end(pid); }
+});
+
+test("a leftover that shares the terminal of the run itself is still stopped and reported at a normal end", async (t) => {
+  const pidFile = path.join(tempDir("af-tty-"), "pid");
+  const run = inner(`spawnSync("sh", ["-c", '("$0" -e "setTimeout(() => {}, 30000)" "$1" >/dev/null 2>&1 & echo $! > "$2")',
+    process.execPath, path.join(process.env.AF_TEST_SCRATCH, "x"), ${JSON.stringify(pidFile)}]);`);
+  const command = [process.execPath, "--test", run.file];
+  const args = process.platform === "linux" ? ["-qec", command.map((a) => `'${a}'`).join(" "), "/dev/null"] : ["-q", "/dev/null", ...command];
+  const terminal = spawn("script", args, { cwd: "/", stdio: ["ignore", "pipe", "ignore"], env: runEnv({ TMPDIR: run.outer, SHELL: "/bin/sh" }) });
+  let out = "", closed = false, pid = 0;
+  terminal.stdout.on("data", (b) => { out += b; }); terminal.on("close", () => { closed = true; }); terminal.on("error", () => { closed = true; });
+  try {
+    await waitUntil(() => closed, { what: "the run in the terminal" });
+    pid = Number(read(pidFile));
+    if (!pid && !process.env.CI) return t.skip("no `script` to open a terminal with");
+    assert.ok(pid, `the run in the terminal started: ${out}`);
+    assert.match(out, new RegExp(`a process was left running from the scratch directory \\(pid ${pid}\\)`));
+  } finally { terminal.kill("SIGKILL"); if (pid) end(pid); }
+});
+
+// --- somebody else's shell without a terminal, as an agent's tool shell is one ------------------------
+test("a shell without a terminal whose parent lives is left alone, though it works in or names the temp directory", async () => {
+  const go = path.join(tempDir("af-go-"), "go");
+  // the file also leaves an orphan that only the watchdog can find (its command line names nothing): a real leftover
+  const t = inner(`const dir = process.env.AF_TEST_SCRATCH;
+  const r = spawnSync("sh", ["-c", '"$0" -e "setTimeout(() => {}, 30000)" >/dev/null 2>&1 & echo $!', process.execPath], { cwd: dir, encoding: "utf8" });
+  ready({ scratch: dir, orphan: Number(r.stdout) });
+  for (let i = 0; i < 600 && !fs.existsSync(${JSON.stringify(go)}); i++) spawnSync("sleep", ["0.1"]);`);
+  const run = spawn(process.execPath, ["--test", t.file], { env: runEnv({ TMPDIR: t.outer, AF_TEST_WATCHDOG_SIGN: t.sign }), stdio: "ignore" });
+  const done = new Promise((r) => run.on("close", r));
+  let shells = [], orphan = 0;
+  try {
+    const ready = await t.ready();
+    orphan = ready.orphan;
+    shells = [
+      spawn("sh", ["-c", "sleep 30; true"], { cwd: ready.scratch, detached: true, stdio: "ignore" }),
+      spawn("sh", ["-c", "sleep 30; true", "sh", path.join(ready.scratch, "notes")], { cwd: "/", detached: true, stdio: "ignore" }),
+    ];
+    fs.writeFileSync(go, "");
+    assert.equal(await done, 0, "the file passes: none of this counts as left running by it");
+    await waitUntil(() => !alive(orphan), { what: "the watchdog to stop what the file did leave" });
+    await sleep(1000);
+    assert.deepEqual(shells.map(running), [true, true], "[works there, names it]: both live");
+  } finally { run.kill("SIGKILL"); for (const s of shells) end(-s.pid); if (orphan) end(orphan); }
 });
 
 // --- the runner's own group -------------------------------------------------------------------------

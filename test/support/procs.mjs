@@ -32,6 +32,11 @@ export function rowsRetried(tries = 5) {
   }
 }
 
+// A process that only names the temp directory or works in it, and was not seen as the file's child, counts as the run's only when
+// its parent has ended (its parent is then the system's first process, or the `reaper`): a shell or tool somebody else runs there
+// has a live parent. And not with a terminal other than `ownTty`, the run's own: that is what somebody looking around has.
+export const orphaned = (r, reaper = 1, ownTty = "") => (!r.tty || r.tty === ownTty) && (r.ppid === 1 || r.ppid === reaper);
+
 // The ledger of spawnBackground: one "<pid>\t<start time>" line each. A line without a start time names nobody.
 export const ledgerLine = (pid, since) => `${pid}\t${since}\n`;
 export const ledgerEntries = (text) => text.split("\n").map((l) => l.split("\t")).filter(([pid, since]) => Number(pid) > 1 && since).map(([pid, since]) => ({ pid: Number(pid), since }));
