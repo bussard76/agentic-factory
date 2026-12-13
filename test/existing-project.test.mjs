@@ -498,7 +498,7 @@ test("after a Controller placement that failed, start says that files may be new
   const w = world();
   assert.equal(w.run("update").status, 0);
   assert.equal(w.run("start").status, 0);
-  for (const f of ["capacity.mjs", "lib.mjs", "wave.mjs", "steering/issues.mjs"]) fs.appendFileSync(path.join(w.project, ".factory/controller", f), "\n// newer\n");
+  for (const f of ["ticket.mjs", "capacity.mjs", "lib.mjs", "wave.mjs", "steering/issues.mjs"]) fs.appendFileSync(path.join(w.project, ".factory/controller", f), "\n// newer\n");
   const startFails = (what) => {
     fs.rmSync(w.cron, { force: true }); fs.rmSync(w.orcaCalls, { force: true });
     const r = w.run("start");
@@ -512,6 +512,8 @@ test("after a Controller placement that failed, start says that files may be new
   // The copy fails part way.
   fs.chmodSync(path.join(w.ctl, "steering"), 0o555);
   try { startFails("a directory that cannot be written"); } finally { fs.chmodSync(path.join(w.ctl, "steering"), 0o755); }
+  // What lib.mjs imports goes first, so it is there although the later batch failed: the order of the local copy.
+  assert.match(fs.readFileSync(path.join(w.ctl, "ticket.mjs"), "utf8"), /\/\/ newer\n$/, "ticket.mjs was copied before the batch that failed");
   // Every file is installed and only the record cannot be written.
   fs.rmSync(path.join(w.ctl, ".factory-installed.json")); fs.mkdirSync(path.join(w.ctl, ".factory-installed.json"));
   startFails("a record that cannot be written");
