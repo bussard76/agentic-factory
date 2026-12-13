@@ -426,6 +426,22 @@ test("after a Controller placement that failed, start says that files may be new
   w.done();
 });
 
+test("a kept handbook without `cycle.mjs start` is an info line in doctor and a hint in status, and turns nothing red", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const before = w.run("doctor"), missing = (out) => out.split("\n").filter((l) => l.startsWith("MISSING"));
+  assert.doesNotMatch(before.stdout, /cycle\.mjs start/);
+  const book = path.join(w.ctl, "CONTROLLER.md");
+  fs.writeFileSync(book, fs.readFileSync(book, "utf8").replaceAll("cycle.mjs start", "cycle.mjs"));
+  const r = w.run("doctor");
+  assert.match(r.stdout, /^info\s+handbook: .*does not mention .*`node cycle\.mjs start`/m);
+  assert.deepEqual(missing(r.stdout), missing(before.stdout), "no new failure"); assert.equal(r.status, before.status);
+  const s = JSON.parse(w.run("status", {}, "--json").stdout);
+  assert.match(s.hints.join("\n"), /does not mention .*`node cycle\.mjs start`/); assert.equal(s.setup.handbook.problem, null);
+  w.done();
+});
+
 test("update leaves the tracked factory.config.json's formatting alone, and does not write it at all when nothing changes", () => {
   const w = world();
   // A file as prettier keeps it: four spaces, a short array on one line, a one-line object, no final newline.

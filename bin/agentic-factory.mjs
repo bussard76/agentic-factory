@@ -1009,7 +1009,7 @@ function doctor() {
     else bad("heartbeat not scheduled: nothing wakes the Controller from outside, so finished workers wait for a person (run start; if that fails it says why)");
   }
   { const rl = restartLeftoverStatus(c); if (rl.problem) bad(`restart: ${rl.problem}`); }
-  { const hb = handbookStatus(c); if (hb.problem) bad(`handbook: ${hb.problem}`); else if (hb.handbookInstalled) ok("handbook: it knows inbox.mjs --done, restart.md and cycle.mjs end"); }
+  { const hb = handbookStatus(c); if (hb.problem) bad(`handbook: ${hb.problem}`); else if (hb.handbookInstalled) ok("handbook: it knows inbox.mjs --done, restart.md and cycle.mjs end"); if (hb.advice) info(`handbook: ${hb.advice}`); }
   { const cl = cleanupStatus(c); if (cl.problem) bad(`cleanup: ${cl.problem}`); else if (cl.unknown) info("cleanup: the Controller's host did not answer, so it is not known whether the handbook calls cleanup with --apply"); else if (!cl.handbookInstalled) info("cleanup: not checked, no Controller handbook is installed yet (run start)"); else ok("cleanup: the handbook calls it with --apply and no removable work waits"); }
   // The installation must be one version: every script of the bundle is in the Controller directory (and the Front agent's) as the bundle has it,
   // and the Controller's own config, which start keeps whole when it was tuned there, is listed key by key.
@@ -1427,6 +1427,7 @@ function collectStatus() {
   if (s.setup.cleanup.problem && s.phase !== "start") s.next = `Cleanup does not run: ${s.setup.cleanup.problem}. Then: ${s.next}`;
   if (s.setup.handbook?.problem && s.phase !== "start") s.next = `The Controller's handbook is old: ${s.setup.handbook.problem}. Then: ${s.next}`;
   s.hints = [
+    ...(s.setup.handbook?.advice ? [s.setup.handbook.advice] : []),
     ...(s.setup.gate.sharedLeftover ? ["a shared gate is still in ~/.local/bin: this project does not use it (its gate is in its Controller directory); delete it once no older project on this host uses it"] : []),
     ...(s.work.tickets.waitingForYou?.length ? [`${s.work.tickets.waitingForYou.length} ticket${s.work.tickets.waitingForYou.length > 1 ? "s wait" : " waits"} for the human's answer (needs-info: ${s.work.tickets.waitingForYou.join(", ")}): put them in the status table, ask the open questions one at a time`] : []),
     ...(s.work.tickets.notReadyToCode?.length ? [notReadyText(c, s.work.tickets.notReadyToCode, readyCheck)] : []),
@@ -1575,12 +1576,14 @@ function restartLeftoverStatus(c) {
 function handbookStatus(c) {
   const ctl = controllerHost(c) ?? { kind: "local", name: "local" };
   const dir = heartbeatDir(c).replace(/^~(?=\/|$)/, "$HOME");
-  const out = onController(ctl, `f="${dir}/CONTROLLER.md"; if [ -f "$f" ]; then echo present; grep -c 'inbox\\.mjs --done' "$f"; grep -c 'restart\\.md' "$f"; grep -c 'cycle\\.mjs end' "$f"; else echo absent; fi`);
+  const out = onController(ctl, `f="${dir}/CONTROLLER.md"; if [ -f "$f" ]; then echo present; grep -c 'inbox\\.mjs --done' "$f"; grep -c 'restart\\.md' "$f"; grep -c 'cycle\\.mjs end' "$f"; grep -c 'cycle\\.mjs start' "$f"; else echo absent; fi`);
   if (out.status !== 0 && !out.stdout) return { unknown: true };
-  const [state, inbox, restart, cycle] = String(out.stdout).trim().split("\n");
-  if (state !== "present") return { handbookInstalled: false, missing: [], problem: null };
+  const [state, inbox, restart, cycle, first] = String(out.stdout).trim().split("\n");
+  if (state !== "present") return { handbookInstalled: false, missing: [], problem: null, advice: null };
   const missing = [Number(inbox) ? null : HANDBOOK_NEW[0][1], Number(restart) ? null : HANDBOOK_NEW[1][1], Number(cycle) ? null : HANDBOOK_NEW[2][1]].filter(Boolean);
-  return { handbookInstalled: true, missing, problem: missing.length ? `the Controller's CONTROLLER.md does not mention ${missing.join(" and ")}: ${HANDBOOK_NOTE}` : null };
+  // Warn-only, unlike HANDBOOK_NEW: a handbook without this still gets its messages from wait.mjs, so nothing fails.
+  const advice = Number(first) ? null : "the Controller's CONTROLLER.md does not mention `node cycle.mjs start`, the first act of a cycle (it removes the waiting marker and prints the worker messages not handled yet): the handbook is older than the scripts; compare it with .factory/new/.factory/controller/CONTROLLER.md and merge";
+  return { handbookInstalled: true, missing, advice, problem: missing.length ? `the Controller's CONTROLLER.md does not mention ${missing.join(" and ")}: ${HANDBOOK_NOTE}` : null };
 }
 function cleanupStatus(c) {
   const ctl = controllerHost(c) ?? { kind: "local", name: "local" };
