@@ -8,24 +8,24 @@
 // inside this run's directory or named by a process's command line with its path.
 // Before it starts it also sweeps runs that died without their check (SIGKILL, a power cut): af-run-<pid>-* of a pid that no longer
 // exists, nothing else, and nothing whose pid is alive (a pid reused by another process makes it leave the directory alone).
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ledgerEntries, rows as processes } from "./support/procs.mjs";
+import { ledgerEntries, rowsRetried } from "./support/procs.mjs";
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const outer = fs.realpathSync(os.tmpdir());
-const psRows = () => spawnSync("ps", ["-ax", "-o", "pid=,pgid=,command="], { encoding: "utf8" }).stdout.split("\n")
-  .map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean).map((m) => ({ pid: +m[1], pgid: +m[2], command: m[3] }));
 const under = (command, dir) => command.includes(`${dir}${path.sep}`) || command.endsWith(dir) || command.includes(`${dir} `);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
-// Stops the processes that name a path inside `root` (and their groups, when they are not this run's own); returns how many.
+// Stops the processes that name a path inside `root` (and the groups they lead) and returns them; null, with nothing stopped, when
+// the processes cannot be listed.
 function stopUnder(root) {
-  const all = psRows(), own = all.find((r) => r.pid === process.pid)?.pgid;
+  const all = rowsRetried();
+  if (!all) return null;
   const found = all.filter((r) => r.pid !== process.pid && under(r.command, root));
-  for (const g of new Set(found.map((r) => r.pgid))) if (g !== own) try { process.kill(-g, "SIGKILL"); } catch { /* gone */ }
+  for (const r of found) if (r.pgid === r.pid) try { process.kill(-r.pid, "SIGKILL"); } catch { /* gone */ }   // never a group somebody else leads
   for (const r of found) try { process.kill(r.pid, "SIGKILL"); } catch { /* gone */ }
   return found;
 }
@@ -34,7 +34,7 @@ for (const name of fs.readdirSync(outer)) {
   const m = /^af-run-(\d+)-[A-Za-z0-9]+$/.exec(name);
   if (!m || alive(+m[1])) continue;
   const stale = path.join(outer, name);
-  stopUnder(stale);
+  if (!stopUnder(stale)) continue;   // unknown what runs from it: left for a later run
   fs.rmSync(stale, { recursive: true, force: true });
   console.error(`removed ${stale}: left by a test run (pid ${m[1]}) that was killed before it could clean up`);
 }
@@ -52,13 +52,17 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { toGro
 child.on("exit", (code, signal) => {
   const problems = [];
   const procs = stopUnder(root);
+  if (!procs) {
+    console.error(`\nThe processes could not be listed, so this run's leftovers were not checked. Nothing was stopped or removed; the run directory is ${root}.`);
+    process.exit(code || 1);
+  }
   for (const r of procs) problems.push(`a process of this run is still alive (pid ${r.pid}): ${r.command.slice(0, 160)}`);
   // Processes a test file started with spawnBackground are listed in <scratch>.pids; a file that ended normally removed its list.
   // They are group leaders (detached): only the process with the pid and start time noted, still leading its own group, is stopped,
   // so a reused pid is left alone.
   let left = [];
   try { left = fs.readdirSync(root); } catch { /* already gone */ }
-  const rows = processes();
+  const rows = rowsRetried() ?? [];
   for (const f of left.filter((n) => n.endsWith(".pids"))) {
     for (const { pid, since } of ledgerEntries(fs.readFileSync(path.join(root, f), "utf8"))) {
       const r = rows.find((x) => x.pid === pid && x.since === since && x.pgid === pid);

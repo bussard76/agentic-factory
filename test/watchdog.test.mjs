@@ -61,3 +61,62 @@ test("a ledger entry that is not of the process now at that pid is left alone by
     assert.equal(inGroup(other.pid), 3, "the stranger and its two children live");
   } finally { end(-other.pid); }
 });
+
+test("a wrapper that has --test in its arguments survives the end of the node --test it started", async () => {
+  const t = inner(`ready(process.pid); spawnSync("sleep", ["60"]);`);
+  const wrapper = path.join(t.home, "wrapper.mjs"), runner = path.join(t.home, "runner");
+  // it kills its own `node --test`, as a timeout would, and means to go on
+  fs.writeFileSync(wrapper, `import { spawn } from "node:child_process"; import fs from "node:fs";
+const c = spawn(process.execPath, ["--test", ${JSON.stringify(t.file)}], { stdio: "ignore" });
+fs.writeFileSync(${JSON.stringify(runner)}, String(c.pid));
+setTimeout(() => {}, 50_000);`);
+  const child = spawn(process.execPath, [wrapper, "exec", "run node --test on the file", "--test"], { env: runEnv({ TMPDIR: t.outer }), stdio: "ignore" });
+  let file = 0;
+  try {
+    file = await t.ready();
+    await sleep(1500);
+    process.kill(Number(read(runner)), "SIGKILL");
+    await waitUntil(() => !alive(file), { what: "the orphaned test file to be stopped" });
+    await sleep(1000);
+    assert.equal(child.exitCode, null, "the wrapper was not killed"); assert.equal(child.signalCode, null, "the wrapper was not killed");
+  } finally { child.kill("SIGKILL"); end(file); }
+});
+
+// --- the watchdog by itself, with a process listing that does not work -----------------------------
+const WATCHDOG = path.join(ROOT, "test/support/watchdog.mjs");
+// A stand-in test file, its temp directory and a process working in it, and the watchdog with `ps` from `bin` first in its PATH.
+function watched(script, { path: rest = "/usr/sbin:/usr/bin:/bin", maxMs = 1_200_000, env = {} } = {}) {
+  const home = tempDir("af-wd-"), bin = path.join(home, "bin"), scratch = fs.realpathSync(fs.mkdtempSync(path.join(home, "scratch-")));
+  fs.mkdirSync(bin);
+  if (script) fs.writeFileSync(path.join(bin, "ps"), script, { mode: 0o755 });
+  const file = spawn("sleep", ["40"], { stdio: "ignore" }), worker = spawn("sleep", ["41"], { cwd: scratch, detached: true, stdio: "ignore" });
+  const watch = { file: file.pid, scratch, maxMs, runner: 0, underTest: false };
+  const dog = spawn(process.execPath, [WATCHDOG], { cwd: "/", stdio: "ignore", env: { PATH: rest ? `${bin}:${rest}` : bin, LC_ALL: "C", AF_WATCH: JSON.stringify(watch), ...env } });
+  return { file, worker, dog, scratch, home, end: () => end(file.pid, worker.pid, dog.pid) };
+}
+const running = (child) => child.exitCode === null && child.signalCode === null;
+
+for (const [name, script, opts] of [["ps fails", "#!/bin/sh\nexit 1\n", {}], ["ps says nothing", "#!/bin/sh\nexit 0\n", {}], ["ps cannot be started", "", { path: "" }]]) {
+  test(`when ${name}, nothing is stopped and nothing is removed`, async () => {
+    const w = watched(script, opts);
+    try {
+      await sleep(4000);
+      assert.ok(running(w.file), "the test file lives"); assert.ok(running(w.worker), "what it started lives"); assert.ok(fs.existsSync(w.scratch), "its temp directory is there");
+      assert.ok(running(w.dog), "the watchdog tries again");
+      w.file.kill("SIGKILL");
+      await waitUntil(() => !running(w.dog), { what: "the watchdog to give up" });
+      assert.ok(running(w.worker), "nothing is known, so nothing is stopped"); assert.ok(fs.existsSync(w.scratch), "and nothing removed");
+    } finally { w.end(); }
+  });
+}
+
+test("a ps that fails once is asked again", async () => {
+  const flag = path.join(tempDir("af-flag-"), "failed");
+  const w = watched(`#!/bin/sh\nif [ ! -e ${flag} ]; then : > ${flag}; exit 1; fi\nexec /bin/ps "$@"\n`);
+  try {
+    await sleep(3000);
+    assert.ok(running(w.file) && running(w.worker) && fs.existsSync(w.scratch), "the live file is left alone");
+    w.file.kill("SIGKILL");
+    await waitUntil(() => !running(w.worker) && !fs.existsSync(w.scratch), { what: "the cleanup after the file" });
+  } finally { w.end(); }
+});

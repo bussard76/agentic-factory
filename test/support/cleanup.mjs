@@ -25,7 +25,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after } from "node:test";
-import { ledgerLine, startOf } from "./procs.mjs";
+import { ledgerLine, rows, rowsRetried, startOf } from "./procs.mjs";
 
 let scratch = process.env.AF_TEST_SCRATCH;
 const owner = !(scratch && fs.existsSync(scratch));   // a child that imports this too (a probe script) shares its parent's scratch
@@ -64,8 +64,7 @@ export function spawnBackground(cmd, args = [], opts = {}) {
   return child;
 }
 
-const psRows = () => spawnSync("ps", ["-ax", "-o", "pid=,ppid=,pgid=,command="], { encoding: "utf8" }).stdout.split("\n")
-  .map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter(Boolean).map((m) => ({ pid: +m[1], ppid: +m[2], pgid: +m[3], command: m[4] }));
+const psRows = () => rows() ?? [];   // without a listing nothing is found, so nothing is stopped
 const names = (command, dir) => command.includes(`${dir}${path.sep}`) || command.endsWith(dir) || command.includes(`${dir} `);
 
 // Processes whose command line names a path under `dir` (default: this file's whole scratch directory), except this one.
@@ -94,7 +93,7 @@ function cleanup() {
   if (finished) return problems;
   finished = true;
   for (const fn of undo) try { fn(); } catch (e) { problems.push(`cleanup callback failed: ${e?.message ?? e}`); }
-  const all = psRows();
+  const listed = rowsRetried(), all = listed ?? [];
   const mine = all.filter((r) => r.pid !== process.pid && (isTracked(r.pid) || names(r.command, scratch)));
   const stray = mine.filter((r) => !tracked.has(r.pid) && ![...expected].some((d) => names(r.command, d)));
   for (const r of stray) problems.push(`a process was left running from the scratch directory (pid ${r.pid}): ${r.command.slice(0, 200)}`);
@@ -102,8 +101,8 @@ function cleanup() {
   let entries = [];
   try { entries = fs.readdirSync(scratch); } catch { /* already gone */ }
   for (const e of entries) if (e !== path.basename(ledger) && !made.has(e) && !BY_DESIGN.some((re) => re.test(e))) problems.push(`a directory or file was left in the temp folder without tempDir(): ${e}`);
-  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  fs.rmSync(ledger, { force: true });
+  // Without a listing it is not known what still runs from the directory: it and the ledger stay, for the watchdog.
+  if (listed) { fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); fs.rmSync(ledger, { force: true }); }
   // Product scripts that write to a fixed /tmp path ignore TMPDIR: preview-update.sh (/tmp/<project>-preview.*, the tests name the project
   // af-test-<pid>-<n>) and the wave scripts (/tmp/<name>-integ-wave.sh, -wave.out, -wave, the tests name it rev<pid><6 characters>). The
   // tests remove them (onCleanup); what is still there, with this file's pid in its name, is reported and removed. The pid makes it this file's.
