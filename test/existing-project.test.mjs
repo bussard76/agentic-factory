@@ -598,3 +598,18 @@ test("a Controller config without a key the scripts cannot run without stops sta
   assert.equal(w.calls("orca").some((l) => l.startsWith("terminal create")), false, "no Controller was started");
   w.done();
 });
+
+test("the STOPPED message claims nothing for the other directories: what start did before the step stays", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  fs.writeFileSync(path.join(w.ctl, "factory.config.json"), '{"project":{"name":"demo"}}');
+  for (const d of ["controller/lib.mjs", "front-agent/relay.mjs"]) fs.appendFileSync(path.join(w.project, ".factory", d), "\n// newer\n");
+  const r = w.run("start");
+  assert.equal(r.status, 1);
+  assert.match(fs.readFileSync(path.join(w.fa, "relay.mjs"), "utf8"), /\/\/ newer/, "the Front bundle was installed before the step that stopped");
+  assert.doesNotMatch(fs.readFileSync(path.join(w.ctl, "lib.mjs"), "utf8"), /\/\/ newer/, "nothing in the directory it names");
+  assert.match(r.stdout, /STOPPED: .*Nothing was installed in that directory, and start stops here: what it did before this step stays\./);
+  assert.doesNotMatch(r.stdout, /nothing was installed or started/);
+  w.done();
+});

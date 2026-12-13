@@ -786,7 +786,7 @@ const placeFailed = (plan) => (plan.copying ? "Some or all files there may alrea
 function stopIfBroken(plan, host, dir) {
   if (!plan?.missing?.length) return;
   const at = placeWhere(host, dir);
-  say(`\nSTOPPED: ${at}/factory.config.json has no ${plan.missing.join(", ")}, which the scripts cannot run without. It was not replaced and nothing was installed or started. Add the key (the project's copy is ${plan.bundleDir}/factory.config.json in the project), or take the project's copy: cp ${plan.bundleDir}/factory.config.json ${at.replace(/^[^:]*:/, "")}/factory.config.json`);
+  say(`\nSTOPPED: ${at}/factory.config.json has no ${plan.missing.join(", ")}, which the scripts cannot run without. It was not replaced. Nothing was installed in that directory, and start stops here: what it did before this step stays. Add the key (the project's copy is ${plan.bundleDir}/factory.config.json in the project), or take the project's copy: cp ${plan.bundleDir}/factory.config.json ${at.replace(/^[^:]*:/, "")}/factory.config.json`);
   process.exit(1);
 }
 // The lines for what was kept and what was replaced with a copy saved. beside: start did it (the new version lies beside the kept file, the copies
