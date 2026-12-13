@@ -972,7 +972,7 @@ function notReadyText(c, list, runs) {
   const named = list.slice(0, 20).map((t) => `${t.id}: ${t.missing.join(", ")}`).join("; ") + (list.length > 20 ? `; and ${list.length - 20} more` : "");
   const says = readyMode(c);
   return `${list.length} ticket${list.length > 1 ? "s are" : " is"} marked ready but not ready to code (${named}): sharpen ${list.length > 1 ? "them" : "it"} (assess, write the result into the ticket). `
-    + (runs !== says ? `steering.readyCheck is ${says} in the project, but ${runs} in the Controller's own factory.config.json, which start keeps, so the Controller ${runs === "warn" ? "still takes them" : "does not take them"}: change it there too`
+    + (runs !== says ? `steering.readyCheck is ${says} in the project, but ${runs} in the Controller's own factory.config.json, so the Controller ${runs === "warn" ? "still takes them" : "does not take them"}: run start; a config tuned there is kept by start, so change it there too`
       : runs === "warn" ? "steering.readyCheck is warn, so the Controller still takes them; once they are sharpened, set it to enforce in factory.config.json, then run update and start" : "The Controller does not take them (steering.readyCheck is enforce)");
 }
 

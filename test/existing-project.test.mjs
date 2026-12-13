@@ -160,7 +160,7 @@ test("a readyCheck the project switched to enforce is not claimed for a tuned Co
   fs.writeFileSync(path.join(w.project, "docs/tasks/T01-x.md"), "# T01: x\n\nStatus: ready\n");
   assert.equal(w.run("update").status, 0);
   assert.equal(w.run("start").status, 0);
-  const said = /steering\.readyCheck is enforce in the project, but warn in the Controller's own factory\.config\.json, which start keeps, so the Controller still takes them/;
+  const said = /steering\.readyCheck is enforce in the project, but warn in the Controller's own factory\.config\.json, so the Controller still takes them: run start; a config tuned there is kept by start, so change it there too/;
   assert.match(w.run("doctor").stdout, said);
   const s = JSON.parse(w.run("status", {}, "--json").stdout);
   assert.match(s.hints.join("\n"), said);
