@@ -767,6 +767,7 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
     const first = plan.install.filter((rel) => rel === "ticket.mjs" || (probe.files[rel] ?? null) === null);
     for (const rel of plan.install) put(first.includes(rel) ? fresh : stage, rel, files.get(rel), fs.statSync(path.join(bundle, rel)).mode & 0o777);
     for (const k of plan.kept) put(stage, `${k.rel}.new`, files.get(k.rel), 0o644);
+    plan.copying = true;   // from here on a failure can leave new files there
     plan.error = (first.length ? copyOut(fresh) : "") || copyOut(stage);
     if (plan.error) return plan;
     const after = probeDest(host, dir, [...files.keys()], []);
@@ -779,6 +780,8 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
   return plan;
 }
 const placeWhere = (host, dir) => (host.kind === "local" ? dir : `${host.name}:${dir}`);
+// What a placement that failed left behind.
+const placeFailed = (plan) => (plan.copying ? "Some or all files there may already be the new version: fix the cause and run start again." : "No file of the new version was copied: fix the cause and run start again.");
 // A kept config that lacks a key the scripts read without a default cannot run them: say which, and stop before anything runs with it.
 function stopIfBroken(plan, host, dir) {
   if (!plan?.missing?.length) return;
@@ -1818,13 +1821,15 @@ async function start() {
   const present = ctl.kind === "local" ? (fs.existsSync(path.join(expandHome(dir), "factory.config.json")) ? fs.readFileSync(path.join(expandHome(dir), "factory.config.json"), "utf8") : "") : sh("ssh", [...sshArgsFor(ctl), `cat ${dir}/factory.config.json 2>/dev/null`]);
   const owner = (() => { try { return JSON.parse(present).project?.name; } catch { return undefined; } })();
   if (owner && owner !== c.project.name) { say(`Controller directory ${dir}${ctl.kind === "local" ? "" : ` on ${ctl.name}`} belongs to the project ${owner}. Set hosts.controller.controllerDir in factory.config.json to a directory of its own (for example ~/controller-${c.project.name}), run \`agentic-factory update\`, then start again. Nothing was copied.`); process.exit(1); }
+  // A Controller bundle that could not be placed here: nothing is armed or started on top of it.
+  let controllerPlaced = true;
   if (ctl.kind === "local") {
     const d = expandHome(dir);
     fs.mkdirSync(d, { recursive: true });
     const placed = placeBundle({ host: ctl, dir, bundle: ".factory/controller", apply: true, read: ["CONTROLLER.md", "factory.config.json"] });
     stopIfBroken(placed, ctl, dir);
     placed.bundleDir = ".factory/controller";
-    if (placed.unreachable || placed.error) { failed++; say(`Controller bundle: could not place it in ${dir} (${placed.error ?? "the directory could not be read"}). Nothing else was changed there.`); }
+    if (placed.unreachable || placed.error) { failed++; controllerPlaced = false; say(`Controller bundle: could not place it in ${dir} (${placed.error ?? "the directory could not be read"}). ${placeFailed(placed)}`); }
     else {
       say(`Controller bundle: ${dir}${ctl.here ? ` (${ctl.name}, this machine)` : ""}`);
       sayKept(placed, ctl, dir, true);
@@ -1848,7 +1853,7 @@ async function start() {
     stopIfBroken(placed, ctl, remoteDir);
     placed.bundleDir = ".factory/controller";
     if (placed.unreachable) { failed++; say(`Controller bundle: copy to ${ctl.name} failed: could not look at ${remoteDir} there (no answer over ssh, or no node), so nothing was copied.${selfHint(ctl, c)}`); }
-    else if (placed.error) { failed++; say(`Controller bundle: copy to ${ctl.name} failed: ${placed.error}`); }
+    else if (placed.error) { failed++; say(`Controller bundle: copy to ${ctl.name} failed: ${placed.error}. ${placeFailed(placed)}`); }
     else {
       say(`Controller bundle: ${ctl.name}:${remoteDir}`);
       sayKept(placed, ctl, remoteDir, true);
@@ -1868,7 +1873,7 @@ async function start() {
     if (!gate.unreachable && !gate.error) { say(`Gate on ${h.name}: ${dir}/gate (this project's own)`); sayKept(gate, h, dir, true); }
     else { failed++; say(`Gate on ${h.name}: could not copy it to ${dir} (${gate.error ?? "no answer"}). Gates run there too, so this start failed.`); }
   }
-  failed += armHeartbeat(c, ctl, dir);
+  if (controllerPlaced) failed += armHeartbeat(c, ctl, dir);
   // Running `start` is somebody looking at the project: a Controller restarted automatically after a hang may be restarted once more
   // if it hangs again, so the heartbeat's record of that restart (and of a hang in progress) is cleared here and nowhere else.
   try { if (ctl.kind === "local") fs.rmSync(path.join(expandHome(dir), "heartbeat.hung.json"), { force: true }); else spawnSync("ssh", [...sshArgsFor(ctl), `rm -f ${dir}/heartbeat.hung.json`], { encoding: "utf8" }); } catch { /* a later start clears it */ }
@@ -1879,7 +1884,8 @@ async function start() {
   // A record is only ever made from the receipt of the create below; one that is gone, orphaned or elsewhere is dropped here.
   if (recordedHandle(c).handle && located?.record === "invalid") dropRecordedHandle(c, ctl);
   // Never a second Controller next to one that exists, or may exist: say what was found instead.
-  if (!running && located?.ambiguous.length) { failed++; say(`Controller session: ${located.ambiguous.length} terminals (${located.ambiguous.map((t) => t.handle).join(", ")}) run an agent in this project and none is recorded as the Controller, so none is started. Close the extra ones, then run start again.`); }
+  if (!controllerPlaced) say("Heartbeat and Controller session: neither armed nor started, because the Controller bundle could not be placed. What already runs there is left as it is.");
+  else if (!running && located?.ambiguous.length) { failed++; say(`Controller session: ${located.ambiguous.length} terminals (${located.ambiguous.map((t) => t.handle).join(", ")}) run an agent in this project and none is recorded as the Controller, so none is started. Close the extra ones, then run start again.`); }
   else if (!running && located?.unconfirmed.length) { failed++; say(`Controller session: a terminal named "${String(located.unconfirmed[0].title ?? located.unconfirmed[0].paneTitle).slice(0, 60)}" (${located.unconfirmed[0].handle}) may be the Controller, but Orca does not show an agent running in this project there, so a second one is not started. Close it or fix it, then run start again.`); }
   else if (running) { say(`Controller session: already running (Orca terminal "${title}")`); }
   else if (process.env.FACTORY_SKIP_ORCA === "1" || c.agents.runner !== "orca") say(`Controller session: start it in a terminal${ctl.kind === "local" ? "" : ` on ${ctl.name}`}:\n  ${session}`);

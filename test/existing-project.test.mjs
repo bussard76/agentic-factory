@@ -402,6 +402,30 @@ test("doctor fails on a Controller config the scripts cannot load, says why, and
   w.done();
 });
 
+test("after a Controller placement that failed, start says that files may be new already, arms no heartbeat and starts no Controller", { skip: process.getuid?.() === 0 }, () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  for (const f of ["capacity.mjs", "lib.mjs", "wave.mjs", "steering/issues.mjs"]) fs.appendFileSync(path.join(w.project, ".factory/controller", f), "\n// newer\n");
+  const startFails = (what) => {
+    fs.rmSync(w.cron, { force: true }); fs.rmSync(w.orcaCalls, { force: true });
+    const r = w.run("start");
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stdout, /could not place it in .*Some or all files there may already be the new version: fix the cause and run start again/s, what);
+    assert.doesNotMatch(r.stdout, /Nothing else was changed|Heartbeat: |Controller session: started/, what);
+    assert.match(r.stdout, /Heartbeat and Controller session: neither armed nor started/, what);
+    assert.doesNotMatch(fs.existsSync(w.cron) ? fs.readFileSync(w.cron, "utf8") : "", /heartbeat\.mjs/, `${what}: no heartbeat line (the status watch's is another)`);
+    assert.deepEqual(w.calls("orca").filter((l) => l.startsWith("terminal create")), [], what);
+  };
+  // The copy fails part way.
+  fs.chmodSync(path.join(w.ctl, "steering"), 0o555);
+  try { startFails("a directory that cannot be written"); } finally { fs.chmodSync(path.join(w.ctl, "steering"), 0o755); }
+  // Every file is installed and only the record cannot be written.
+  fs.rmSync(path.join(w.ctl, ".factory-installed.json")); fs.mkdirSync(path.join(w.ctl, ".factory-installed.json"));
+  startFails("a record that cannot be written");
+  w.done();
+});
+
 test("update leaves the tracked factory.config.json's formatting alone, and does not write it at all when nothing changes", () => {
   const w = world();
   // A file as prettier keeps it: four spaces, a short array on one line, a one-line object, no final newline.
