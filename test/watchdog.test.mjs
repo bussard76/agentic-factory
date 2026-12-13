@@ -13,7 +13,7 @@ import { sleep, waitUntil } from "./support/wait.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SAFE_ENV = pathToFileURL(path.join(ROOT, "test/support/safe-env.mjs")).href;
 // The environment of a run of its own: not the one of the run this file is in.
-const runEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; for (const k of ["NODE_TEST_CONTEXT", "AF_TEST_RUN_PID", "AF_TEST_RUN_ROOT"]) if (!extra[k]) delete e[k]; return e; };
+const runEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; for (const k of ["NODE_TEST_CONTEXT", "AF_TEST_RUN_PID", "AF_TEST_RUN_ROOT", "AF_TEST_OUTER_TMP", "AF_TEST_DETACHED", "AF_TEST_MAX_MINUTES"]) if (!extra[k]) delete e[k]; return e; };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const inGroup = (pgid) => spawnSync("ps", ["-ax", "-o", "pgid="], { encoding: "utf8" }).stdout.split("\n").filter((l) => Number(l) === pgid).length;
 const end = (...pids) => { for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } };
@@ -90,7 +90,7 @@ function watched(script, { path: rest = "/usr/sbin:/usr/bin:/bin", maxMs = 1_200
   fs.mkdirSync(bin);
   if (script) fs.writeFileSync(path.join(bin, "ps"), script, { mode: 0o755 });
   const file = spawn("sleep", ["40"], { stdio: "ignore" }), worker = spawn("sleep", ["41"], { cwd: scratch, detached: true, stdio: "ignore" });
-  const watch = { file: file.pid, scratch, maxMs, runner: 0, underTest: false };
+  const watch = { file: file.pid, scratch, maxMs, runner: 0, underTest: false, log: path.join(home, "af-test-watchdog.log") };
   const dog = spawn(process.execPath, [WATCHDOG], { cwd: "/", stdio: "ignore", env: { PATH: rest ? `${bin}:${rest}` : bin, LC_ALL: "C", AF_WATCH: JSON.stringify(watch), ...env } });
   return { file, worker, dog, scratch, home, end: () => end(file.pid, worker.pid, dog.pid) };
 }
@@ -119,4 +119,40 @@ test("a ps that fails once is asked again", async () => {
     w.file.kill("SIGKILL");
     await waitUntil(() => !running(w.worker) && !fs.existsSync(w.scratch), { what: "the cleanup after the file" });
   } finally { w.end(); }
+});
+
+// --- a run that is meant to outlive its starter, and the reason when the watchdog ends one ---------
+// The starter returns once the inner test is under way, as a launcher that backgrounds the run does.
+const launch = async (t, env) => {
+  const starter = path.join(t.home, "starter.mjs");
+  fs.writeFileSync(starter, `import { spawn } from "node:child_process"; spawn(process.execPath, ["--test", ${JSON.stringify(t.file)}], { stdio: "ignore", detached: true }).unref(); setTimeout(() => {}, 30_000);`);
+  const child = spawn(process.execPath, [starter], { env: runEnv({ TMPDIR: t.outer, ...env }), stdio: "ignore" });
+  const file = await t.ready();
+  await sleep(1500);
+  child.kill("SIGKILL");
+  return file;
+};
+
+test("with AF_TEST_DETACHED=1 a run goes on to its end after its starter is gone", async () => {
+  const finished = path.join(tempDir("af-done-"), "finished");
+  const t = inner(`ready(process.pid); spawnSync("sleep", ["6"]); fs.writeFileSync(${JSON.stringify(finished)}, "yes");`);
+  let file = 0;
+  try {
+    file = await launch(t, { AF_TEST_DETACHED: "1" });
+    await waitUntil(() => !alive(file), { what: "the test file to end" });
+    assert.equal(read(finished), "yes", "it ran to its end");
+  } finally { end(file); }
+});
+
+test("when the watchdog ends a run it writes why into af-test-watchdog.log in the temp folder", async () => {
+  const t = inner(`ready(process.pid); spawnSync("sleep", ["60"]);`);
+  let file = 0;
+  try {
+    file = await launch(t, {});
+    const log = path.join(t.outer, "af-test-watchdog.log");
+    await waitUntil(() => read(log).includes("\n"), { what: "the reason in the log" });
+    assert.match(read(log), /the process that started the test run is gone/);
+    assert.match(read(log), /inner\.test\.mjs/);
+    assert.match(read(log), /AF_TEST_DETACHED=1/);
+  } finally { end(file); }
 });

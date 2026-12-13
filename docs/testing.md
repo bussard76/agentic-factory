@@ -136,6 +136,14 @@ Some tests fail only when the server is saturated and pass alone. Rules:
 
 Demo data reproduces the **shapes** of the real data (link syntax, time zones, missing frontmatter, odd whitespace) with invented content. Two defects were found only by the human because the test data was too tidy. Whenever a defect is found by the human, the missing shape goes into the demo data.
 
+## Test runs that are stopped
+
+A test suite that starts processes needs something that ends them when the run is stopped from outside. In the factory's own suite that is a watchdog process per test file (`test/support/watchdog.mjs`):
+
+- It ends a run whose starter is gone. A run that is meant to outlive its starter (`nohup`, a launcher that backgrounds it and returns) sets `AF_TEST_DETACHED=1`.
+- It stops a test file that runs longer than `AF_TEST_MAX_MINUTES` minutes (default 20).
+- When it ends a run or a file, it appends the reason to `af-test-watchdog.log` in the temp folder (`$TMPDIR`, or `/tmp`).
+
 ## Fixed rules
 
 - No real model calls in tests, scripts or while developing. Use a fake OpenAI-compatible server and scripted implementations.

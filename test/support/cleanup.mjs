@@ -115,7 +115,12 @@ function cleanup() {
 // output held open, and its input in the environment, so that its command line does not name the scratch directory.
 function startWatchdog() {
   const minutes = Number(process.env.AF_TEST_MAX_MINUTES);
-  const watch = { file: process.pid, scratch, maxMs: (minutes > 0 ? minutes : 20) * 60_000, runner: Number(process.env.AF_TEST_RUN_PID) || 0, underTest: !!process.env.NODE_TEST_CONTEXT };
+  const watch = {
+    file: process.pid, scratch, maxMs: (minutes > 0 ? minutes : 20) * 60_000, runner: Number(process.env.AF_TEST_RUN_PID) || 0,
+    underTest: !!process.env.NODE_TEST_CONTEXT, detached: process.env.AF_TEST_DETACHED === "1",
+    // under test/run.mjs the temp folder is the run's own, which goes with the run: the log goes into the one outside it
+    log: path.join(process.env.AF_TEST_OUTER_TMP || path.dirname(scratch), "af-test-watchdog.log"),
+  };
   spawn(process.execPath, [fileURLToPath(new URL("./watchdog.mjs", import.meta.url))], {
     cwd: "/", detached: true, stdio: "ignore",
     env: { PATH: `${process.env.PATH ?? ""}:/usr/sbin:/usr/bin:/bin`, LC_ALL: "C", AF_WATCH: JSON.stringify(watch) },

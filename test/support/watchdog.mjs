@@ -18,7 +18,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { ledgerEntries, rows, rowsRetried } from "./procs.mjs";
 
-const { file, scratch, maxMs, runner, underTest } = JSON.parse(process.env.AF_WATCH);
+const { file, scratch, maxMs, runner, underTest, detached, log } = JSON.parse(process.env.AF_WATCH);
 const start = Date.now();
 const TICK = 1000;
 const SCRATCH_GONE_MS = 10_000;   // the file itself removes its directory just before it ends
@@ -113,7 +113,8 @@ while (fileSince !== undefined) {
   if (now.get(file)?.since !== fileSince) break;
   remember(now);
   scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || Date.now();
-  if (bornOrphan || (runner && !alive(runner)) || chain.some((c) => now.get(c.pid)?.ppid !== c.ppid)) reason = "the process that started the test run is gone";
+  // AF_TEST_DETACHED=1: the run is meant to outlive whoever started it (nohup, a daemonizing launcher). The other reasons stay.
+  if (!detached && (bornOrphan || (runner && !alive(runner)) || chain.some((c) => now.get(c.pid)?.ppid !== c.ppid))) reason = "the process that started the test run is gone";
   else if (scratchGoneSince && Date.now() - scratchGoneSince > SCRATCH_GONE_MS) reason = "its temp directory was removed";
   else if (Date.now() - start > maxMs) reason = `it ran longer than ${Math.round(maxMs / 60000 * 100) / 100} minutes (AF_TEST_MAX_MINUTES)`;
   if (reason) break;
@@ -121,6 +122,9 @@ while (fileSince !== undefined) {
 }
 
 if (reason) {
+  // The run's own output may just stop, so the reason goes where it can be found: af-test-watchdog.log in the temp folder.
+  const hint = reason.startsWith("the process") ? " (a run that is meant to outlive its starter: AF_TEST_DETACHED=1)" : "";
+  try { fs.appendFileSync(log, `${new Date().toISOString()} stopped test file process ${file} (${chain[0]?.command ?? "?"}): ${reason}${hint}\n`); } catch { /* only the reason is lost */ }
   // A run without its starter ends as a whole: the runner first, so that it starts no further file. The runner is the file's own
   // parent under `node --test` and no other process: nothing higher up is ever killed. For the other two reasons only
   // this file is stopped, and the runner reports it (with the reason, in a file test/run.mjs lists with what the run left).

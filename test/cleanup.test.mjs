@@ -15,7 +15,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HELPER = pathToFileURL(path.join(ROOT, "test/support/cleanup.mjs")).href;
 const LIB = pathToFileURL(path.join(ROOT, "controller/lib.mjs")).href;
 // The environment of a child that is its own test run or its own file: not the one of the test runner this file runs in.
-const childEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; delete e.NODE_TEST_CONTEXT; if (!extra.AF_TEST_RUN_PID) delete e.AF_TEST_RUN_PID; return e; };
+const childEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; delete e.NODE_TEST_CONTEXT; for (const k of ["AF_TEST_RUN_PID", "AF_TEST_OUTER_TMP", "AF_TEST_DETACHED", "AF_TEST_MAX_MINUTES"]) if (!extra[k]) delete e[k]; return e; };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const gone = async (pid) => { for (let i = 0; i < 60 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50)); return !alive(pid); };
 
