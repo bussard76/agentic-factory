@@ -7,7 +7,10 @@ import { spawnSync } from "node:child_process";
 const ticks = (pid) => { try { const s = fs.readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" ")[19]; } catch { return undefined; } };
 const ps = (args) => spawnSync("ps", args, { encoding: "utf8", maxBuffer: 1 << 26, timeout: 60_000, env: { ...process.env, LC_ALL: "C", TZ: "UTC0" } });
 const squeeze = (s) => s.trim().replace(/\s+/g, " ");
-export const startOf = (pid) => ticks(pid) ?? (squeeze(ps(["-o", "lstart=", "-p", String(pid)]).stdout ?? "") || undefined);
+// One source per system: a start time that cannot be read there is undefined (unknown), never taken from the other source, where the
+// same process would look like a different one.
+const PROC = fs.existsSync("/proc/self/stat");
+export const startOf = (pid) => (PROC ? ticks(pid) : squeeze(ps(["-o", "lstart=", "-p", String(pid)]).stdout ?? "") || undefined);
 
 // Every process: [{ pid, ppid, pgid, tty, since, command }]. tty is "" for a process without a controlling terminal.
 // null when the listing cannot be had (ps cannot be started, fails, or says nothing that includes this process): then nothing is
@@ -17,7 +20,7 @@ export function rows() {
   if (r.status !== 0 || !r.stdout) return null;
   const found = r.stdout.split("\n")
     .map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(l)).filter(Boolean)
-    .map((m) => ({ pid: +m[1], ppid: +m[2], pgid: +m[3], tty: /^[?-]+$/.test(m[4]) ? "" : m[4], since: ticks(+m[1]) ?? squeeze(m[5]), command: m[6] }));
+    .map((m) => ({ pid: +m[1], ppid: +m[2], pgid: +m[3], tty: /^[?-]+$/.test(m[4]) ? "" : m[4], since: PROC ? ticks(+m[1]) : squeeze(m[5]), command: m[6] }));
   return found.some((p) => p.pid === process.pid) ? found : null;
 }
 // The listing, asked for up to `tries` times, half a second apart. null when it still cannot be had.

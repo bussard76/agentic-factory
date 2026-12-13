@@ -131,6 +131,20 @@ test("a ps that fails once just as the file is to be stopped is asked again", as
   } finally { w.end(); }
 });
 
+test("a start time that reads differently once does not make a live file count as gone", async () => {
+  // on Linux the start time comes from /proc, so there this listing changes nothing the watchdog reads
+  const dir = tempDir("af-flag-"), armed = path.join(dir, "armed"), done = path.join(dir, "done");
+  const w = watched(`#!/bin/sh\nif [ -e ${armed} ] && [ ! -e ${done} ]; then : > ${done}; /bin/ps "$@" | awk -v p="$(cat ${armed})" '$1 == p { sub(/ 20[0-9][0-9] /, " 1999 ") } { print }'; exit 0; fi\nexec /bin/ps "$@"\n`);
+  try {
+    await sleep(2500);
+    fs.writeFileSync(armed, String(w.file.pid));
+    await waitUntil(() => fs.existsSync(done), { what: "the listing with the other start time" });
+    await sleep(3000);
+    assert.ok(running(w.worker), "what the file started lives"); assert.ok(fs.existsSync(w.scratch), "its temp directory is there");
+    assert.ok(running(w.dog), "and the file is still watched");
+  } finally { w.end(); }
+});
+
 // --- a run that is meant to outlive its starter, and the reason when the watchdog ends one ---------
 // The starter returns once the inner test is under way, as a launcher that backgrounds the run does.
 const launch = async (t, env) => {

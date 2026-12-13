@@ -59,7 +59,8 @@ function remember(rows) {
   const mine = new Set([...(fileThere ? [file] : []), ...[...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid)]);
   for (let grew = true; grew;) {
     grew = false;
-    for (const r of rows.values()) if (r.pid !== process.pid && mine.has(r.ppid) && !mine.has(r.pid)) { mine.add(r.pid); seen.set(r.pid, r.since); grew = true; }
+    // an unknown start time is never noted: it would match every other unknown one, and a pid that is gone
+    for (const r of rows.values()) if (r.pid !== process.pid && mine.has(r.ppid) && !mine.has(r.pid)) { mine.add(r.pid); if (r.since !== undefined) seen.set(r.pid, r.since); grew = true; }
   }
 }
 
@@ -108,7 +109,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let first = null;
 for (;;) {
   first = byPid(rows());
-  if (first && (first.has(file) || !alive(file))) break;
+  if (first && (first.get(file)?.since !== undefined || !alive(file))) break;
   if (!first && !alive(file)) process.exit(0);
   await sleep(TICK);
 }
@@ -119,11 +120,18 @@ looked();
 // Already orphaned when this started: under node --test the parent is the runner, not the system's first process.
 const bornOrphan = chain[0]?.ppid === 1 && !PART_OF_RUN.test(first.get(1)?.command ?? "") && underTest;
 
-let scratchGoneSince = 0, reason = "";
+let scratchGoneSince = 0, reason = "", differs = 0;
 while (fileSince !== undefined) {
   const now = byPid(rows());
   if (!now || (!now.has(file) && alive(file))) { if (!alive(file)) break; await sleep(TICK); continue; }   // no listing to go by
-  if (now.get(file)?.since !== fileSince) break;
+  const since = now.get(file)?.since;
+  if (since !== fileSince) {
+    // While a process has the pid this is no proof yet that the file is gone: a start time that could not be read says nothing,
+    // and a different one is asked for again.
+    if (alive(file) && (since === undefined || ++differs < 3)) { await sleep(TICK); continue; }
+    break;
+  }
+  differs = 0;
   remember(now);
   looked();
   scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || clock();
@@ -144,7 +152,7 @@ if (reason) {
   // this file is stopped, and the runner reports it (with the reason, in a file test/run.mjs lists with what the run left).
   if (reason.startsWith("the process")) {
     const c = chain[1];
-    if (underTest && c && isRunner(c.command) && byPid(rowsRetried())?.get(c.pid)?.since === c.since) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ }
+    if (underTest && c?.since !== undefined && isRunner(c.command) &&byPid(rowsRetried())?.get(c.pid)?.since === c.since) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ }
   }
   else if (runner) try { fs.writeFileSync(path.join(path.dirname(scratch), `stopped-by-the-watchdog-${file}.txt`), `test file process ${file} was stopped: ${reason}\n`); } catch { /* only the reason is lost */ }
   const last = byPid(rowsRetried());
