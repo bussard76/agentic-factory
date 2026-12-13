@@ -122,6 +122,7 @@ function startWatchdog() {
     underTest: !!process.env.NODE_TEST_CONTEXT, detached: process.env.AF_TEST_DETACHED === "1",
     // under test/run.mjs the temp folder is the run's own, which goes with the run: the log goes into the one outside it
     log: path.join(process.env.AF_TEST_OUTER_TMP || path.dirname(scratch), "af-test-watchdog.log"),
+    sign: process.env.AF_TEST_WATCHDOG_SIGN || "",
   };
   spawn(process.execPath, [fileURLToPath(new URL("./watchdog.mjs", import.meta.url))], {
     cwd: "/", detached: true, stdio: "ignore",

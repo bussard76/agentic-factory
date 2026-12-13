@@ -13,7 +13,7 @@ import { sleep, waitUntil } from "./support/wait.mjs";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SAFE_ENV = pathToFileURL(path.join(ROOT, "test/support/safe-env.mjs")).href;
 // The environment of a run of its own: not the one of the run this file is in.
-const runEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; for (const k of ["NODE_TEST_CONTEXT", "AF_TEST_RUN_PID", "AF_TEST_RUN_ROOT", "AF_TEST_OUTER_TMP", "AF_TEST_DETACHED", "AF_TEST_MAX_MINUTES"]) if (!extra[k]) delete e[k]; return e; };
+const runEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; for (const k of ["NODE_TEST_CONTEXT", "AF_TEST_RUN_PID", "AF_TEST_RUN_ROOT", "AF_TEST_OUTER_TMP", "AF_TEST_DETACHED", "AF_TEST_MAX_MINUTES", "AF_TEST_WATCHDOG_SIGN"]) if (!extra[k]) delete e[k]; return e; };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const inGroup = (pgid) => spawnSync("ps", ["-ax", "-o", "pgid="], { encoding: "utf8" }).stdout.split("\n").filter((l) => Number(l) === pgid).length;
 const end = (...pids) => { for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ } };
@@ -30,7 +30,9 @@ import fs from "node:fs";
 import path from "node:path";
 const ready = (value) => { fs.writeFileSync(${JSON.stringify(readyFile + ".tmp")}, JSON.stringify(value)); fs.renameSync(${JSON.stringify(readyFile + ".tmp")}, ${JSON.stringify(readyFile)}); };
 test("inner", () => { ${body} });`);
-  return { home, outer, file, ready: async () => JSON.parse(await waitUntil(() => read(readyFile), { what: "the inner test" })) };
+  // `sign`: written by the file's watchdog after each look; ready() waits for both, the test and a watchdog that is up
+  const sign = path.join(home, "watching");
+  return { home, outer, file, sign, ready: async () => { const value = JSON.parse(await waitUntil(() => read(readyFile), { what: "the inner test" })); await waitUntil(() => fs.existsSync(sign), { what: "its watchdog" }); return value; } };
 }
 
 // Somebody else's process that leads its own group, as a shell job does; it stands for a pid that was reused.
@@ -41,10 +43,9 @@ const staleEntry = `const p = Number(process.env.STRANGER); fs.appendFileSync(pr
 test("a ledger entry that is not of the process now at that pid is left alone by the watchdog", async () => {
   const other = stranger();
   const t = inner(`${staleEntry} ready(process.env.AF_TEST_SCRATCH); spawnSync("sleep", ["60"]);`);
-  const run = spawn(process.execPath, ["--test", t.file], { env: runEnv({ TMPDIR: t.outer, STRANGER: String(other.pid) }), stdio: "ignore" });
+  const run = spawn(process.execPath, ["--test", t.file], { env: runEnv({ TMPDIR: t.outer, AF_TEST_WATCHDOG_SIGN: t.sign, STRANGER: String(other.pid) }), stdio: "ignore" });
   try {
     const scratch = await t.ready();
-    await sleep(1500);
     run.kill("SIGKILL");
     await waitUntil(() => !fs.existsSync(scratch), { what: "the watchdog to clean up" });
     assert.equal(inGroup(other.pid), 3, "the stranger and its two children live");
@@ -55,7 +56,7 @@ test("a ledger entry that is not of the process now at that pid is left alone by
   const other = stranger();
   const t = inner(`${staleEntry} process.kill(process.pid, "SIGKILL");`);
   try {
-    const r = spawnSync(process.execPath, [path.join(ROOT, "test/run.mjs"), t.file], { encoding: "utf8", timeout: 60_000, env: runEnv({ TMPDIR: t.outer, STRANGER: String(other.pid) }) });
+    const r = spawnSync(process.execPath, [path.join(ROOT, "test/run.mjs"), t.file], { encoding: "utf8", timeout: 60_000, env: runEnv({ TMPDIR: t.outer, AF_TEST_WATCHDOG_SIGN: t.sign, STRANGER: String(other.pid) }) });
     assert.notEqual(r.status, 0, r.stdout);
     assert.doesNotMatch(r.stderr, new RegExp(`pid ${other.pid}\\b`));
     assert.equal(inGroup(other.pid), 3, "the stranger and its two children live");
@@ -70,11 +71,10 @@ test("a wrapper that has --test in its arguments survives the end of the node --
 const c = spawn(process.execPath, ["--test", ${JSON.stringify(t.file)}], { stdio: "ignore" });
 fs.writeFileSync(${JSON.stringify(runner)}, String(c.pid));
 setTimeout(() => {}, 50_000);`);
-  const child = spawn(process.execPath, [wrapper, "exec", "run node --test on the file", "--test"], { env: runEnv({ TMPDIR: t.outer }), stdio: "ignore" });
+  const child = spawn(process.execPath, [wrapper, "exec", "run node --test on the file", "--test"], { env: runEnv({ TMPDIR: t.outer, AF_TEST_WATCHDOG_SIGN: t.sign }), stdio: "ignore" });
   let file = 0;
   try {
     file = await t.ready();
-    await sleep(1500);
     process.kill(Number(read(runner)), "SIGKILL");
     await waitUntil(() => !alive(file), { what: "the orphaned test file to be stopped" });
     await sleep(1000);
@@ -126,9 +126,8 @@ test("a ps that fails once is asked again", async () => {
 const launch = async (t, env) => {
   const starter = path.join(t.home, "starter.mjs");
   fs.writeFileSync(starter, `import { spawn } from "node:child_process"; spawn(process.execPath, ["--test", ${JSON.stringify(t.file)}], { stdio: "ignore", detached: true }).unref(); setTimeout(() => {}, 30_000);`);
-  const child = spawn(process.execPath, [starter], { env: runEnv({ TMPDIR: t.outer, ...env }), stdio: "ignore" });
+  const child = spawn(process.execPath, [starter], { env: runEnv({ TMPDIR: t.outer, AF_TEST_WATCHDOG_SIGN: t.sign, ...env }), stdio: "ignore" });
   const file = await t.ready();
-  await sleep(1500);
   child.kill("SIGKILL");
   return file;
 };
@@ -164,11 +163,10 @@ test("a detached grandchild with a relative command line, whose parent has exite
   fs.writeFileSync(path.join(dir, "mid.mjs"), 'import { spawn } from "node:child_process"; const c = spawn(process.execPath, ["loop.mjs"], { detached: true, stdio: "ignore" }); c.unref(); process.stdout.write(String(c.pid));');
   const r = spawnSync(process.execPath, ["mid.mjs"], { cwd: dir, encoding: "utf8" });
   ready(Number(r.stdout)); spawnSync("sleep", ["60"]);`);
-  const run = spawn(process.execPath, ["--test", t.file], { env: runEnv({ TMPDIR: t.outer }), stdio: "ignore" });
+  const run = spawn(process.execPath, ["--test", t.file], { env: runEnv({ TMPDIR: t.outer, AF_TEST_WATCHDOG_SIGN: t.sign }), stdio: "ignore" });
   let pid = 0;
   try {
     pid = await t.ready();
-    await sleep(1500);
     assert.ok(alive(pid), "it runs");
     run.kill("SIGKILL");
     await waitUntil(() => !alive(pid), { what: "the grandchild to be ended" });
@@ -199,7 +197,7 @@ test("AF_TEST_MAX_MINUTES=0 switches the time limit off", async () => {
 // --- somebody's terminal in the temp directory -------------------------------------------------------
 test("a process with a terminal of its own that only works in the temp directory is left alone", async (t) => {
   const run = inner(`ready(process.env.AF_TEST_SCRATCH); spawnSync("sleep", ["60"]);`);
-  const child = spawn(process.execPath, ["--test", run.file], { env: runEnv({ TMPDIR: run.outer }), stdio: "ignore" });
+  const child = spawn(process.execPath, ["--test", run.file], { env: runEnv({ TMPDIR: run.outer, AF_TEST_WATCHDOG_SIGN: run.sign }), stdio: "ignore" });
   let terminal, pid = 0;
   try {
     const scratch = await run.ready(), pidFile = path.join(run.home, "shell.pid");
@@ -210,7 +208,6 @@ test("a process with a terminal of its own that only works in the temp directory
     terminal = spawn("script", args, { cwd: "/", stdio: "ignore", env: { ...process.env, SHELL: "/bin/sh", LOOK_AT: scratch, PID_FILE: pidFile } });
     terminal.on("error", () => {});
     try { pid = Number(await waitUntil(() => read(pidFile).trim(), { timeout: 8000, what: "a terminal" })); } catch { return t.skip("no `script` to open a terminal with"); }
-    await sleep(1500);
     child.kill("SIGKILL");
     await waitUntil(() => !fs.existsSync(scratch), { what: "the watchdog to clean up" });
     assert.ok(alive(pid), "the process in the terminal lives");

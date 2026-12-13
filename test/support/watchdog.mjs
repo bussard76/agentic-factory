@@ -19,7 +19,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { ledgerEntries, rows, rowsRetried } from "./procs.mjs";
 
-const { file, scratch, maxMs, runner, underTest, detached, log } = JSON.parse(process.env.AF_WATCH);
+const { file, scratch, maxMs, runner, underTest, detached, log, sign } = JSON.parse(process.env.AF_WATCH);
 // Times are read from the monotonic clock: a wall clock that jumps (a forward correction, a laptop's sleep) ends no file.
 const clock = () => performance.now();
 const start = clock();
@@ -62,6 +62,10 @@ function remember(rows) {
     for (const r of rows.values()) if (r.pid !== process.pid && mine.has(r.ppid) && !mine.has(r.pid)) { mine.add(r.pid); seen.set(r.pid, r.since); grew = true; }
   }
 }
+
+// For the tests of the watchdog (AF_TEST_WATCHDOG_SIGN): after each look, what it has seen, so that they need not guess how long
+// its start takes on a busy machine.
+const looked = () => { if (sign) try { fs.writeFileSync(sign, JSON.stringify([...seen.keys()])); } catch { /* only a test waits for it */ } };
 
 // The file, its parent and, while they belong to the test run, the processes above: [{ pid, ppid, since, command }], file first.
 function chainOf(rows) {
@@ -110,6 +114,7 @@ for (;;) {
 const fileSince = first.get(file)?.since;
 const chain = chainOf(first);
 remember(first);
+looked();
 // Already orphaned when this started: under node --test the parent is the runner, not the system's first process.
 const bornOrphan = chain[0]?.ppid === 1 && !PART_OF_RUN.test(first.get(1)?.command ?? "") && underTest;
 
@@ -119,6 +124,7 @@ while (fileSince !== undefined) {
   if (!now || (!now.has(file) && alive(file))) { if (!alive(file)) break; await sleep(TICK); continue; }   // no listing to go by
   if (now.get(file)?.since !== fileSince) break;
   remember(now);
+  looked();
   scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || clock();
   // AF_TEST_DETACHED=1: the run is meant to outlive whoever started it (nohup, a daemonizing launcher). The other reasons stay.
   if (!detached && (bornOrphan || (runner && !alive(runner)) || chain.some((c) => now.get(c.pid)?.ppid !== c.ppid))) reason = "the process that started the test run is gone";

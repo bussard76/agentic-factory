@@ -166,13 +166,15 @@ for (const [name, start, target, signal] of [
     const starter = path.join(home, "starter.mjs");
     fs.writeFileSync(starter, `import { spawn } from "node:child_process"; spawn(process.execPath, ["--test", ${JSON.stringify(file)}], { stdio: "ignore" });`);
     const args = { runner: ["--test", file], "run.mjs": [path.join(ROOT, "test/run.mjs"), file], starter: [starter] }[start];
-    const child = spawn(process.execPath, args, { env: childEnv({ TMPDIR: outer }), stdio: "ignore" });
+    const sign = path.join(home, "watching");
+    const child = spawn(process.execPath, args, { env: childEnv({ TMPDIR: outer, AF_TEST_WATCHDOG_SIGN: sign }), stdio: "ignore" });
     let pids = [];
     const ours = () => spawnSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(home)).map((l) => parseInt(l, 10));
     try {
       await waitUntil(() => fs.existsSync(ready) && fs.readFileSync(ready, "utf8").endsWith("]"), { what: "the test file to be busy" });
       pids = JSON.parse(fs.readFileSync(ready, "utf8"));
-      await new Promise((r) => setTimeout(r, 1500));   // the watchdog has looked at the processes at least once
+      // the watchdog is up and has seen the synchronous-style child, the one nothing but the process tree points at
+      await waitUntil(() => fs.existsSync(sign) && fs.readFileSync(sign, "utf8").match(new RegExp(`[[,]${pids[2]}[\\],]`)), { what: "the watchdog to have seen the run" });
       process.kill(target === "file" ? pids[0] : child.pid, signal);
       await waitUntil(() => !pids.some(alive) && !ours().length, { interval: 250, what: `no process of the run (alive: ${pids.filter(alive)} ${ours()})` });
     } finally {
