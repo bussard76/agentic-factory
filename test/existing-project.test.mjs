@@ -365,6 +365,27 @@ test("a Controller config tuned in the Controller directory survives start: kept
   w.done();
 });
 
+test("a hand edit that puts back the bytes of an earlier installed version is kept, config and handbook alike: with a record only the record counts as known", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const own = path.join(w.ctl, "factory.config.json"), book = path.join(w.ctl, "CONTROLLER.md");
+  const first = { own: fs.readFileSync(own), book: fs.readFileSync(book) };
+  const c = w.readConfig(); c.reviews.maxRounds = 6; c.project.humanName = "Other Human"; w.writeConfig(c);
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  assert.ok(!fs.readFileSync(own).equals(first.own) && !fs.readFileSync(book).equals(first.book), "the next version was installed");
+  // Back by hand, byte for byte.
+  fs.writeFileSync(own, first.own); fs.writeFileSync(book, first.book);
+  assert.equal(w.run("update").status, 0);
+  const r = w.run("start");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(fs.readFileSync(own).equals(first.own), "the config put back by hand is not overwritten");
+  assert.ok(fs.readFileSync(book).equals(first.book), "nor is the handbook");
+  assert.match(r.stdout, /keep\s+\S*factory\.config\.json/); assert.match(r.stdout, /keep\s+\S*CONTROLLER\.md \(changed there/);
+  w.done();
+});
+
 test("update leaves the tracked factory.config.json's formatting alone, and does not write it at all when nothing changes", () => {
   const w = world();
   // A file as prettier keeps it: four spaces, a short array on one line, a one-line object, no final newline.

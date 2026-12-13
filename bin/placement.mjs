@@ -14,8 +14,8 @@
 //                                             → the project changed it: keep it, the new version lies beside it as <name>.new
 //   no baseline (no record, and no known version matches), a handbook
 //                                             → not kept silently: install the new version, save the old as <name>.backup-<date>, say so
-// "A version the template installed before" is the destination's record (.factory-installed.json) and the manifest (.factory/manifest.json:
-// `files`, `previous`, and its committed versions).
+// "A version the template installed before" is the destination's record (.factory-installed.json); only for a file the record does not
+// name, the manifest (.factory/manifest.json: `files`, `previous`, and its committed versions).
 import { createHash } from "node:crypto";
 
 export const RECORD = ".factory-installed.json";
@@ -58,7 +58,9 @@ export function planPlacement({ files, execs = new Set(), probe, manifest, bundl
   for (const [rel, bytes] of files) {
     const want = hash16(bytes), found = probe.files[rel] ?? null, editable = isEditable(bundle, rel);
     const record = probe.record[rel];
-    const known = new Set([record, ...manifestHashes(manifest, `${bundle}/${rel}`)].filter(Boolean));
+    // With a record, only what was installed here last counts: a hand edit that puts back the bytes of an earlier render is an edit.
+    // The manifest's hashes are for a destination that has no record yet.
+    const known = new Set(record !== undefined ? [record] : manifestHashes(manifest, `${bundle}/${rel}`));
     const take = () => { out.install.push(rel); out.record[rel] = want; };
     if (found === null) { take(); if (!editable) out.stale.push(rel); }
     else if (found === want) {
