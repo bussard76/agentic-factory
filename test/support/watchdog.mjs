@@ -11,8 +11,8 @@
 // Once the file's process is gone, whatever it left running is stopped and its temp directory removed. Then this process ends.
 //
 // What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (same pid
-// and start time, and still leading its own group), processes whose command line names a path under the file's temp directory, and processes without a controlling
-// terminal that work in it (they were started with a relative path). Its input is the
+// and start time, and still leading its own group), and processes without a controlling terminal whose command line names a path under
+// the file's temp directory or that work in it (they were started with a relative path). Its input is the
 // environment, not the command line, so that it is not itself taken for a process of the test.
 import fs from "node:fs";
 import path from "node:path";
@@ -86,9 +86,10 @@ function stopAll() {
     if (!rows) return false;
     remember(rows);
     const doomed = new Set([...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid));
-    for (const r of rows.values()) if (names(r.command, scratch)) doomed.add(r.pid);
-    // The working directory alone does not make a process with a terminal one of the run: that is what somebody looking around has
-    // (a shell or an editor in the directory). What the file started and was seen is in the list already, terminal or not.
+    // A command line that names the directory, or work in it, does not alone make a process with a terminal one of the run: that is
+    // what somebody looking around has (a shell, an editor, a pager). What the file started and was seen is in the list already,
+    // terminal or not.
+    for (const r of rows.values()) if (!r.tty && names(r.command, scratch)) doomed.add(r.pid);
     for (const pid of working()) if (rows.get(pid) && !rows.get(pid).tty) doomed.add(pid);
     let ledger = "";
     try { ledger = fs.readFileSync(`${scratch}.pids`, "utf8"); } catch { /* none */ }
