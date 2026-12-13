@@ -22,7 +22,13 @@
     "mode": "github-issues",
     "$modes": "github-issues: tickets are GitHub issues with labels; orca-tasks: tickets are docs/tasks/T<n>-*.md files",
     "readyLabel": "ready-for-agent",
-    "tasksDir": "docs/tasks"
+    "tasksDir": "docs/tasks",
+    "readyCheck": "enforce",
+    "$readyCheck": "enforce: the Controller takes only a ticket that is ready to code (status ready, an Assessed: line with a ready outcome, goal, acceptance criteria, limits, level, no unanswered blocking open question), and stops one that is not before a worker starts for it. warn: the same check, but a ticket that is not ready to code is still taken, with a message; this is what a project without the key gets. One case is refused in either setting, so after `update` it changes what an existing project does: in github-issues mode an issue that carries needs-info, also next to the ready label, is no longer listed or claimed; remove the label once it is answered. A ticket already in progress is never stopped. See docs/workflow.md, Sharpen the ticket."
+  },
+  "context": {
+    "sources": [],
+    "$sources": "Where the Front agent finds what answers a ticket's open points, stated once, in general terms: the overall specification, other documents, material of a predecessor project or an earlier system. A list of paths, links or short descriptions; the factory assumes no layout. Read by the Front agent at the sharpen-the-ticket step."
   },
   "hosts": {
     "$comment": "A remote server is an option, not a must. The controller runs on one host (the local machine or a remote one). Workers run on zero or more hosts; each has its own paths, Orca environment and capacity. With no remote hosts everything runs locally.",
@@ -51,7 +57,8 @@
         "minGapMinutes": 30,
         "contextGapMinutes": 120,
         "afterGateMinutes": 15,
-        "contextPercent": 50
+        "contextPercent": 50,
+        "withoutKeepOpen": true
       },
       "$restart": "contextPercent: the Controller starts itself fresh (restart.mjs) after a wave or when idle once its context use is above this share. contextGapMinutes / minGapMinutes: restart.mjs refuses a restart sooner than this after the last (asked by the Controller / any other). afterGateMinutes: no restart this soon after a gate, wave or push."
     },
@@ -63,7 +70,12 @@
         "workspacesDir": "~/orca/workspaces",
         "orcaEnvironment": "",
         "orcaRepoId": "",
-        "capacity": {
+        "stall": {
+    "waitCallSeconds": 8,
+    "waitBudgetSeconds": 30,
+    "$stall": "Optional, for stallwatch.mjs: how long one worker-show call (asking Orca whether a worker waits for a human) may take, and how long all of them may take per host and cycle. The screens are judged first, so these never delay the stall judgement. The values shown are the defaults."
+  },
+  "capacity": {
           "suiteWorkersMax": 2,
           "readOnlyWorkersMax": 2
         }
@@ -120,6 +132,10 @@
       },
       "quotaThresholdPercent": 10
     },
+    "askOff": {},
+    "$askOff": "Optional, per agent CLI: how a worker starts with its ask-the-user tool off with the terminal runner, e.g. { \"claude\": { \"args\": [\"--disallowedTools\", \"AskUserQuestion\"] } }. The args go right after the executable and must not end in a variadic option. An entry replaces the built-in one of that agent; null removes it. Built in: claude only. Under the orca runner nothing can be passed to the agent, so this has no effect there. For pi there is no built-in entry: with the terminal runner pi runs without a UI, where ask extensions already refuse. A project on pi 0.77.0 or later may set { \"pi\": { \"args\": [\"--exclude-tools\", \"ask_user_question,question,questionnaire\"] } }; the entry replaces, it does not extend, so repeat every name you want off. A pi that does not know the flag may exit with an unknown-option error instead of starting: set it only when every worker host has the flag. See docs/orca.md.",
+    "askPatterns": [],
+    "$askPatterns": "Optional regular expressions (case-insensitive, per line) matched against the last 8 lines of a worker's screen by stallwatch.mjs; a match on an idle prompt skips the 90 s idle wait. Off by default.",
     "piRoleModels": {},
     "$piRoleModels": "Optional, e.g. { \"Developer\": \"provider/model-id\" }: a Pi worker of a listed role starts pinned to that provider/model instead of its tier's model. Other roles and other agents keep their tier. An explicit --model still wins.",
     "calibration": "auto",

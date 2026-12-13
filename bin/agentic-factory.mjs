@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 // agentic-factory CLI: init (onboarding), update, doctor, selfcheck. Node 22+, no dependencies.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { check } from "../controller/cli.mjs";
-import { controllerPlaces, controllerSession, createArgs, createdHandle, locateController } from "../controller/controller-terminal.mjs";
+import { readyMode, readyProblems, statusOf } from "../controller/ticket.mjs";
+import { KEEP_OPEN_FROM, controllerPlaces, controllerSession, createArgs, createdHandle, locateController } from "../controller/controller-terminal.mjs";
 import { heartbeatCronCheckScript, heartbeatCronScript, heartbeatLabel, heartbeatPlist, statusWatchCronScript, statusWatchLabel, statusWatchPlist } from "./heartbeat-cron.mjs";
 import { hostName, isThisMachine, machineId, markerFile, ownEntry, readMarker, sshUser, staleLimit } from "../front-agent/hosts.mjs";
 import { patchJson } from "./json-patch.mjs";
@@ -444,6 +445,9 @@ function templateVars(c) {
     CONTROLLER_LOCATION: ctl.kind === "local" ? `on this machine (\`${c.hosts.controller.controllerDir ?? "~/controller"}\`)` : `on the server \`${ctl.name}\` (ssh alias \`${ctl.ssh}\`, \`${c.hosts.controller.controllerDir ?? "~/controller"}\`)`,
     STATUS_READ: ctl.kind === "local" ? "a file on this machine" : `on \`${ctl.name}\`: \`ssh ${ctl.ssh} cat ${c.hosts.controller.controllerDir ?? "~/controller"}/status.md\` (on \`${ctl.name}\` itself, where that alias does not resolve: \`cat ${c.hosts.controller.controllerDir ?? "~/controller"}/status.md\`)`,
     FRONT_BOT: c.hosts.frontAgent?.bot || "<bot name>",
+    // Where the overall specification and earlier material live: stated once by the project (context.sources), never assumed as a layout.
+    CONTEXT_SOURCES: (c.context?.sources ?? []).length ? c.context.sources.map((s) => `   - ${s}`).join("\n")
+      : `   - none stated yet: ask ${c.project.humanName ?? "the human"} once where the overall specification and any earlier material (a predecessor project, an earlier system) live, write the answer into \`context.sources\` (a list of paths, links or short descriptions) in \`factory.config.json\`, record it in the process decisions, and run \`update\`. Until then use the project's own documents and the code.`,
     // Empty for the terminal Front agent, so its CONTROLLER.md stays as it was.
     FRONT_BOT_EVENTS: frontKind(c) !== "orca-bot" ? "" : `\n- **With an Orca bot as the Front agent** (\`${c.hosts.frontAgent.bot || "<bot name>"}\`): on the same events, append the same line to \`${c.hosts.controller.controllerDir ?? "~/controller"}/front-events.log\`${ctl.kind === "local"
       ? ` and send it to the bot: \`orca orchestration send --to "bot:${c.hosts.frontAgent.bot || "<bot name>"}" --type question --subject "<KIND>" --body "<the line>"\` for a new "Needs ${c.project.humanName}" item or a block, \`--type status\` for every other event. \`inbox.md\` stays the record of orders.`
@@ -740,7 +744,7 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
   const date = backupDate();
   if (!apply) { plan.backedUp = plan.backups.map((b) => ({ ...b, name: `${b.rel}.backup-${date}` })); return plan; }
   const run = (script) => (host.kind === "local" ? spawnSync("sh", ["-c", script], { encoding: "utf8" }) : spawnSync("ssh", [...sshArgsFor(host), script], { encoding: "utf8" }));
-  const stage = fs.mkdtempSync(path.join(os.tmpdir(), "af-place-"));
+  const stage = fs.mkdtempSync(path.join(os.tmpdir(), "af-place-")), fresh = fs.mkdtempSync(path.join(os.tmpdir(), "af-place-"));
   const copyOut = (from) => {
     if (host.kind === "local") { copyTreeAtomic(from, expandHome(dir)); return ""; }
     const r = spawnSync("rsync", ["-a", "-e", rsyncShell(host), `${from}/`, `${host.ssh}:${dir}/`], { encoding: "utf8" });
@@ -758,9 +762,12 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
     }
     // 2. The files, then a look at what is there now, and only then the record: it must never say "installed" for a file that is not.
     const put = (root, rel, bytes, mode) => { const to = path.join(root, rel); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, bytes, { mode }); };
-    for (const rel of plan.install) put(stage, rel, files.get(rel), fs.statSync(path.join(bundle, rel)).mode & 0o777);
+    // A file that is not there yet goes first: a script installed next to it may import it in its new version (lib.mjs imports
+    // ticket.mjs), and a heartbeat that runs during the copy must find it.
+    const added = plan.install.filter((rel) => (probe.files[rel] ?? null) === null);
+    for (const rel of plan.install) put(added.includes(rel) ? fresh : stage, rel, files.get(rel), fs.statSync(path.join(bundle, rel)).mode & 0o777);
     for (const k of plan.kept) put(stage, `${k.rel}.new`, files.get(k.rel), 0o644);
-    plan.error = copyOut(stage);
+    plan.error = (added.length ? copyOut(fresh) : "") || copyOut(stage);
     if (plan.error) return plan;
     const after = probeDest(host, dir, [...files.keys()], []);
     const stale = [...files.keys()].filter((rel) => !isEditable(bundle, rel) && (after?.files?.[rel] ?? null) !== hash16(files.get(rel)));
@@ -768,7 +775,7 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
     const last = fs.mkdtempSync(path.join(os.tmpdir(), "af-place-"));
     try { put(last, RECORD, JSON.stringify({ factoryVersion: PKG.version, files: plan.record }, null, 2) + "\n", 0o644); plan.error = copyOut(last); } finally { fs.rmSync(last, { recursive: true, force: true }); }
   } catch (error) { plan.error = error.message; }
-  finally { fs.rmSync(stage, { recursive: true, force: true }); }
+  finally { for (const d of [stage, fresh]) fs.rmSync(d, { recursive: true, force: true }); }
   return plan;
 }
 const placeWhere = (host, dir) => (host.kind === "local" ? dir : `${host.name}:${dir}`);
@@ -924,6 +931,42 @@ async function initNonInteractiveRefresh() {
 }
 
 // --- doctor ----------------------------------------------------------------------------------------
+/** The open tickets by status and, for the "sharpen the ticket" step (docs/workflow.md), those that wait for the human's answer (needs-info) and those marked
+ *  ready that are not ready to code (form only, as controller/ticket.mjs reads it). In issues mode the labels are the status, ranked as steering/issues.mjs
+ *  ranks them (needs-info, then in progress, then ready), after needs-human. */
+function readTickets(c) {
+  const tickets = { total: 0, byStatus: {}, waitingForYou: [], notReadyToCode: [] }, needsHuman = [];
+  const add = (id, st, text, ready) => {
+    tickets.total++; tickets.byStatus[st] = (tickets.byStatus[st] ?? 0) + 1;
+    if (st === "needs-info") tickets.waitingForYou.push(id);
+    if (st === ready) { const missing = readyProblems(text, { status: "ready" }); if (missing.length) tickets.notReadyToCode.push({ id, missing }); }
+  };
+  if (c.steering?.mode === "github-issues") {
+    const ready = c.steering.readyLabel ?? "ready-for-agent";
+    const ranked = ["needs-info", c.steering.inProgressLabel ?? "in-progress", ready, "needs-triage", "ready-for-human", "blocked"];
+    const out = has("gh") ? sh("gh", ["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,labels,body"], { timeout: 15000 }) : "";
+    if (!out) tickets.unavailable = "gh not available or not logged in";
+    else for (const i of JSON.parse(out)) {
+      const labels = i.labels.map((l) => l.name), human = labels.includes("needs-human");
+      add(`#${i.number}`, human ? "needs-human" : ranked.find((n) => labels.includes(n)) ?? "open", i.body ?? "", ready);
+      if (human) needsHuman.push(`Issue #${i.number}: ${i.title}`);
+    }
+  } else {
+    const dir = c.steering?.tasksDir ?? "docs/tasks";
+    if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir).filter((f) => /^T\d+.*\.md$/.test(f) && !/^T00-/.test(f))) {
+      const text = fs.readFileSync(path.join(dir, f), "utf8");
+      add(/^T\d+/.exec(f)[0], statusOf(text) || "unknown", text, "ready");
+    }
+  }
+  return { tickets, needsHuman };
+}
+/** What doctor and the status hint say about tickets marked ready that are not ready to code, with what to do about it in this project's setting. */
+function notReadyText(c, list) {
+  const named = list.slice(0, 20).map((t) => `${t.id}: ${t.missing.join(", ")}`).join("; ") + (list.length > 20 ? `; and ${list.length - 20} more` : "");
+  return `${list.length} ticket${list.length > 1 ? "s are" : " is"} marked ready but not ready to code (${named}): sharpen ${list.length > 1 ? "them" : "it"} (assess, write the result into the ticket). `
+    + (readyMode(c) === "warn" ? "steering.readyCheck is warn, so the Controller still takes them; once they are sharpened, set it to enforce in factory.config.json, then run update and start" : "The Controller does not take them (steering.readyCheck is enforce)");
+}
+
 function doctor() {
   let fail = 0;
   const ok = (m) => say(`OK      ${m}`), bad = (m) => { say(`MISSING ${m}`); fail++; }, info = (m) => say(`info    ${m}`);
@@ -937,6 +980,10 @@ function doctor() {
   laptopNote(c);
   if (minimal(c)) doctorStandard(ok, bad, info);
   else doctorTracked(c, ok, bad, info);
+  // The "sharpen the ticket" step: tickets marked ready that are not ready to code (with warn they are still taken, so say it where the human looks).
+  const { tickets } = readTickets(c);
+  if (tickets.notReadyToCode.length) info(notReadyText(c, tickets.notReadyToCode));
+  if (tickets.unavailable) info(`tickets not checked for being ready to code: ${tickets.unavailable}`);
   if (watchRequired(c) && readWatchProblem(c)) info(`status watch cannot reach the terminal: ${readWatchProblem(c)}`);
   // Under WSL the cron service does not always run, and then the schedule is there but nothing happens.
   if (watchRequired(c)) statusWatchRuns(c) ? ok("status watch running") : info(`status watch not running: without it, finished work and open questions do not reach the Front agent. Run start${/microsoft/i.test(os.release()) ? "; under WSL also check the cron service (sudo service cron start)" : ""}`);
@@ -949,6 +996,7 @@ function doctor() {
     else if (!hb.installed) info("heartbeat not scheduled yet (the Controller is not started: run start)");
     else bad("heartbeat not scheduled: nothing wakes the Controller from outside, so finished workers wait for a person (run start; if that fails it says why)");
   }
+  { const rl = restartLeftoverStatus(c); if (rl.problem) bad(`restart: ${rl.problem}`); }
   { const hb = handbookStatus(c); if (hb.problem) bad(`handbook: ${hb.problem}`); else if (hb.handbookInstalled) ok("handbook: it knows inbox.mjs --done, restart.md and cycle.mjs end"); }
   { const cl = cleanupStatus(c); if (cl.problem) bad(`cleanup: ${cl.problem}`); else if (cl.unknown) info("cleanup: the Controller's host did not answer, so it is not known whether the handbook calls cleanup with --apply"); else if (!cl.handbookInstalled) info("cleanup: not checked, no Controller handbook is installed yet (run start)"); else ok("cleanup: the handbook calls it with --apply and no removable work waits"); }
   // The installation must be one version: every script of the bundle is in the Controller directory (and the Front agent's) as the bundle has it,
@@ -977,7 +1025,9 @@ function doctor() {
     }
   }
   for (const t of [c.agents.default, c.agents.fallback?.agent].filter(Boolean)) has(t) ? ok(`${t} CLI`) : info(`${t} CLI not on this machine`);
+  { const pi = piOrcaNoteSafe(c, { ssh: true }); if (pi) say(`warn    ${pi.text}`); }
   if (c.agents.runner === "orca") has("orca") || has("orca-ide") ? ok("orca CLI") : bad("orca CLI (runner is orca)");
+  if (c.agents.runner === "orca" && process.env.FACTORY_SKIP_ORCA !== "1") orcaRestartNote(c, info);
   // User-level skills: the Controller and Front agent sessions run outside the repo and need these on their host.
   const userSkillDirs = [path.join(os.homedir(), ".claude/skills"), path.join(os.homedir(), ".agents/skills")];
   for (const s of c.agents.runner === "orca" ? ["orchestration", "orca-cli", "writing-for-agents", "retro"] : ["writing-for-agents", "retro"]) userSkillDirs.some((d) => fs.existsSync(path.join(d, s, "SKILL.md"))) ? ok(`user-level skill ${s}`) : bad(`user-level skill ${s} (run: agentic-factory install-skills)`);
@@ -1156,6 +1206,58 @@ function thisMachine() {
   save([...marker.machines.filter((e) => !isOwn(e)), { machineId: machineId(), hostname: hostName(), ssh: [...new Set([...(ownEntry(marker)?.ssh ?? []), target])] }]);
   say(`Recorded: ${target} is this machine (${hostName()}, ${markerFile().replace(os.homedir(), "~")}). update, doctor, start and status now do locally what they would do over ssh. If this machine is cloned, the clone must get its own machine id or host name, or run \`agentic-factory this-machine --forget\`.`);
 }
+
+// Pi workers under the Orca runner: Orca starts pi itself, so the factory can pass it no arguments and no tool exclusion. Such a worker
+// runs with the human's own pi extensions, and an extension's question tool opens a dialog nobody answers (docs/orca.md, "Workers never
+// ask the human"). A warning, never a failure: it changes no exit code. It reads pi's settings (PI_CODING_AGENT_DIR, else ~/.pi/agent) and
+// the names in its extensions directory, read only; "installed" is not "active". `ssh` true also reads remote worker hosts (doctor does,
+// status stays on this machine).
+const PI_QUESTION_EXTENSION = /ask[-_]?user|question|interview/i;
+// Names come from a file on a host and are printed: keep printable ASCII on one line, at most 120 characters, and at most 10 names.
+const piCleanName = (s) => String(s).replace(/[^\x20-\x7e]/g, "").replace(/\s+/g, " ").trim().slice(0, 120);
+function piQuestionExtensions(settingsText, extensionNames) {
+  let settings = null;
+  try { settings = JSON.parse(settingsText || "{}"); } catch { /* an unreadable settings file names nothing */ }
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) settings = {};
+  const entries = [...(Array.isArray(settings.packages) ? settings.packages.map((p) => (typeof p === "string" ? p : p?.source)) : []), ...(Array.isArray(settings.extensions) ? settings.extensions : []), ...extensionNames];
+  const names = [...new Set(entries.filter((e) => typeof e === "string" && PI_QUESTION_EXTENSION.test(e)).map(piCleanName).filter(Boolean))];
+  return names.length > 10 ? [...names.slice(0, 10), `... (${names.length - 10} more)`] : names;
+}
+// Never throws: whatever the files or the host hold, doctor and status go on and keep their exit code.
+function piOrcaNoteSafe(c, opts) { try { return piOrcaNote(c, opts); } catch { return null; } }
+function piOrcaNote(c, { ssh = false } = {}) {
+  const a = c?.agents ?? {};
+  if ((a.runner ?? "orca") !== "orca" || !(a.default === "pi" || a.fallback?.agent === "pi" || Object.keys(a.piRoleModels ?? {}).length)) return null;
+  const workers = c.hosts?.workers?.length ? c.hosts.workers : [{ name: "local", kind: "local" }];
+  const detected = [], unread = [], checked = [];
+  let localDone = false;
+  for (const h of workers) {
+    let names = null;
+    if ((h.kind ?? "local") === "local") {
+      if (localDone) continue;
+      localDone = true;
+      const dir = expandHome(process.env.PI_CODING_AGENT_DIR || "~/.pi/agent");
+      const read = (f) => { try { return fs.readFileSync(path.join(dir, f), "utf8"); } catch { return null; } };
+      const settings = read("settings.json");
+      let ext = []; try { ext = fs.readdirSync(path.join(dir, "extensions")); } catch { /* none */ }
+      if (settings !== null || ext.length) names = piQuestionExtensions(settings, ext);
+    } else if (ssh) {
+      // The marker carries a random part the remote file cannot know, so no line of it can split the output; a missing extensions
+      // directory is an empty one (`; true`); only a failed ssh (or no marker in the answer) counts as unreadable.
+      const marker = `--pi-extensions-${randomBytes(8).toString("hex")}--`;
+      const r = spawnSync("ssh", [...sshArgsFor(h), `d="\${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}"; cat "$d/settings.json" 2>/dev/null; echo; echo "${marker}"; ls "$d/extensions" 2>/dev/null; true`], { encoding: "utf8", timeout: 20000, maxBuffer: 8 * 1024 * 1024 });
+      const at = r.status === 0 && typeof r.stdout === "string" ? r.stdout.lastIndexOf(`\n${marker}\n`) : -1;
+      if (at >= 0) names = piQuestionExtensions(r.stdout.slice(0, at), r.stdout.slice(at + marker.length + 2).split("\n").filter(Boolean));
+    } else { unread.push(`${h.name} (remote host: only doctor checks it)`); continue; }
+    if (names === null) { unread.push(`${h.name} (pi's settings could not be read)`); continue; }
+    checked.push(h.name);
+    if (names.length) detected.push({ host: h.name, names });
+  }
+  const text = "pi workers under the Orca runner may run with the human's own pi extensions and with Orca's default arguments for pi: the factory can pass the agent nothing. A question tool from an extension can hang such a worker at a dialog nobody answers. What to do: remove the extension on the worker host, or try setting default arguments for pi in Orca (`--exclude-tools ask_user_question,question,questionnaire`, plus the name of any other question tool; the flag needs pi 0.77.0 or later, an older pi may refuse to start with it) and check on one real worker that they apply (ask it to list its tools)."
+    + (detected.length ? ` Found in pi's settings: ${detected.map((d) => `${d.host}: ${d.names.join(", ")}`).join("; ")} (installed, not necessarily active).` : checked.length ? ` No question extension found by name (ask-user, question, interview) in pi's settings on ${checked.join(", ")}.` : "")
+    + (unread.length ? ` Not checked: ${unread.join(", ")}; this check covers only the hosts it could read.` : "");
+  return { text, detected, checked, unread };
+}
 const controllerTitle = (c) => `${c.project.name} · Controller`;
 // The Controller's identity: the handle from the receipt of the `terminal create` that start itself performed, recorded at that
 // moment with the worktree it was created in (controller-terminal.txt in the Controller directory: handle, newline, worktree).
@@ -1210,6 +1312,16 @@ const controllerTerminal = (c) => {
 };
 const hasControllerTerminal = (c) => Boolean(controllerTerminal(c)?.terminal);
 
+// The waivers in the Controller's journal (controller/waiver.mjs: the recorded decision of the Front agent or the owner that a failed review holds no blocker). Same host rules as status.md.
+function controllerWaivers(c) {
+  const ctl = c.hosts.workers.find((h) => h.name === c.hosts.controller.host);
+  const file = `${c.hosts.controller.controllerDir ?? "~/controller"}/journal.ndjson`;
+  let text = "";
+  try { text = !ctl || ctl.kind === "local" ? (fs.existsSync(expandHome(file)) ? fs.readFileSync(expandHome(file), "utf8") : "") : sh("ssh", [...sshArgsFor(ctl), `f=${file}; grep -a '"type":"waiver"' "$f" 2>/dev/null`]); } catch { /* no journal: no waivers */ }
+  const list = text.split("\n").flatMap((l) => { try { const e = JSON.parse(l); return e.type === "waiver" && e.by === "waiver.mjs" ? [{ task: e.task, commit: e.head, decider: e.decider, followUp: e.followUp, findings: e.findings, at: e.ts }] : []; } catch { return []; } });
+  return { count: list.length, list };
+}
+
 // Reads the Controller's status.md (local file or over ssh): age in minutes and the open "Needs <human>" items.
 function controllerStatus(c) {
   const ctl = controllerHost(c);
@@ -1260,36 +1372,33 @@ function collectStatus() {
     heartbeat: heartbeatStatus(c),
     cleanup: cleanupStatus(c),
     handbook: handbookStatus(c),
+    restartLeftover: restartLeftoverStatus(c),
+    ...((pi) => (pi ? { piOrca: pi } : {}))(piOrcaNoteSafe(c)),
   };
   // A bot Front agent: the bot and its watch automation instead of the terminal's status watch.
   if (frontKind(c) === "orca-bot") { s.setup.frontAgent = { kind: "orca-bot", ...botWatchStatus(c) }; s.setup.statusWatch = false; }   // a bot is woken by its automation (setup.frontAgent.watchAutomation), not by a status watch
   // The work: design exports, tickets by status, domain and architecture documents, open debt, open questions.
   const features = fs.existsSync("design") ? fs.readdirSync("design", { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : [];
-  const tickets = { total: 0, byStatus: {} };
-  if (c.steering.mode === "github-issues") {
-    const out = has("gh") ? sh("gh", ["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,labels"], { timeout: 15000 }) : "";
-    if (out) for (const i of JSON.parse(out)) { tickets.total++; const labels = i.labels.map((l) => l.name); const st = labels.includes("needs-human") ? "needs-human" : labels.find((n) => [c.steering.readyLabel ?? "ready-for-agent", "needs-triage", "needs-info", "ready-for-human", "in-progress", "blocked"].includes(n)) ?? "open"; tickets.byStatus[st] = (tickets.byStatus[st] ?? 0) + 1; if (labels.includes("needs-human")) ctl.needs.push(`Issue #${i.number}: ${i.title}`); }
-    else tickets.unavailable = "gh not available or not logged in";
-  } else if (fs.existsSync("docs/tasks")) {
-    for (const f of fs.readdirSync("docs/tasks").filter((f) => /^T\d+.*\.md$/.test(f) && !/^T00-/.test(f))) {
-      const st = (/^Status:\s*([a-z-]+)/m.exec(fs.readFileSync(path.join("docs/tasks", f), "utf8")) ?? [])[1] ?? "unknown";
-      tickets.total++; tickets.byStatus[st] = (tickets.byStatus[st] ?? 0) + 1;
-    }
-  }
+  const { tickets, needsHuman } = readTickets(c);
+  ctl.needs.push(...needsHuman);
+  const readyCheck = readyMode(c), inProgress = c.steering?.inProgressLabel ?? "in-progress";
   const n = (k) => tickets.byStatus[k] ?? 0;
-  const active = n("ready") + n("building") + n("review") + n("passed") + n(c.steering.readyLabel ?? "ready-for-agent") + n("in-progress");
-  const drafts = n("draft") + n("needs-triage") + n("needs-info");
+  // With the check on enforce a ready ticket that is not ready to code is not taken, so it is no running work.
+  const stuck = readyCheck === "warn" ? 0 : tickets.notReadyToCode.length;
+  const readyCount = c.steering.mode === "github-issues" ? n(c.steering.readyLabel ?? "ready-for-agent") : n("ready");   // the one state that means ready to code in this mode
+  const active = readyCount - stuck + n("building") + n("review") + n("passed") + n(inProgress);
+  const drafts = n("draft") + n("needs-triage") + n("needs-info") + stuck;
   const adrs = fs.existsSync("docs/adr") ? fs.readdirSync("docs/adr").filter((f) => /\.md$/.test(f) && !/0000-template/.test(f)).length : 0;
   // The template's example row (placeholders in angle brackets) is not debt.
   const debtOpen = fs.existsSync("docs/debt.md") ? fs.readFileSync("docs/debt.md", "utf8").split("\n").filter((l) => /\|\s*open\s*\|/.test(l) && !/<[a-z][^>]*>/.test(l)).length : 0;
-  s.work = { designedFeatures: features, tickets, adrs, architecture: fs.existsSync("ARCHITECTURE.md"), glossary: ["GLOSSARY.md", "CONTEXT.md", "docs/glossary.md"].some((f) => fs.existsSync(f)), debtOpen, needsHuman: ctl.needs };
+  s.work = { designedFeatures: features, tickets, adrs, architecture: fs.existsSync("ARCHITECTURE.md"), glossary: ["GLOSSARY.md", "CONTEXT.md", "docs/glossary.md"].some((f) => fs.existsSync(f)), debtOpen, needsHuman: ctl.needs, waivers: controllerWaivers(c) };
   // The phase is a hint for the Front agent's next question, derived from what is in the repo; the human decides.
   const setupMissing = !s.setup.hooksArmed || !s.setup.userSkills || !s.setup.frontAgentBundle || !s.setup.controller.running;
   if (!prerequisites.every((p) => p.ok)) [s.phase, s.next] = ["prerequisites", "fix the missing prerequisites (they need the human)"];
   else if (setupMissing) [s.phase, s.next] = ["start", `run \`start\`: user-level skills, the Front agent bundle and the Controller`];
   else if (ctl.needs.length) [s.phase, s.next] = ["decisions", "the Controller waits for the human: ask the open questions one at a time"];
   else if (!features.length && !tickets.total) [s.phase, s.next] = ["outside-in: surface", "sketch the surface of the first feature with the human (design tool or a clickable fake with the prototype skill), export it to design/<feature>/"];
-  else if (drafts || (features.length > tickets.total && !active)) [s.phase, s.next] = ["outside-in: data and logic", "for the designed features: list data in and out on the fake, agree the logic in words and a diagram (grilling), then write the tickets as ready"];
+  else if (drafts || (features.length > tickets.total && !active)) [s.phase, s.next] = ["outside-in: data and logic", "for the designed features: list data in and out on the fake, agree the logic in words and a diagram (grilling), then write the tickets and sharpen each before it becomes ready (grill-with-docs against the specification, the code and the glossary; the result goes into the ticket)"];
   else if (active) [s.phase, s.next] = ["building", "the Controller works on the ready tickets: show the status table; accept what reaches main on the preview"];
   else [s.phase, s.next] = ["accept and next", "accept what was integrated on the preview, then choose the next feature"];
   // A hint, not a phase: a laptop that slept or a machine without cron must not hide open questions behind `start`.
@@ -1303,6 +1412,8 @@ function collectStatus() {
   if (s.setup.handbook?.problem && s.phase !== "start") s.next = `The Controller's handbook is old: ${s.setup.handbook.problem}. Then: ${s.next}`;
   s.hints = [
     ...(s.setup.gate.sharedLeftover ? ["a shared gate is still in ~/.local/bin: this project does not use it (its gate is in its Controller directory); delete it once no older project on this host uses it"] : []),
+    ...(s.work.tickets.waitingForYou?.length ? [`${s.work.tickets.waitingForYou.length} ticket${s.work.tickets.waitingForYou.length > 1 ? "s wait" : " waits"} for the human's answer (needs-info: ${s.work.tickets.waitingForYou.join(", ")}): put them in the status table, ask the open questions one at a time`] : []),
+    ...(s.work.tickets.notReadyToCode?.length ? [notReadyText(c, s.work.tickets.notReadyToCode)] : []),
     ...(!s.work.glossary ? ["the business terms are not written down yet (no GLOSSARY.md): capture them with domain-modeling while specifying"] : []),
     ...(c.architecture?.mode === undefined ? ["no decision on ARCHITECTURE.md yet: ask the human, then set architecture.mode to architect or off in factory.config.json and run update"] : []),
     ...(c.architecture?.mode === "architect" && !s.work.architecture ? ["no ARCHITECTURE.md yet: the Controller starts the baseline (mkspec baseline)"] : []),
@@ -1326,12 +1437,17 @@ function status() {
     if (st.heartbeat.enabled) say(st.heartbeat.unknown ? "info    heartbeat: the Controller's host did not answer" : st.heartbeat.scheduled ? `${st.heartbeat.problem ? "MISSING" : "OK     "} heartbeat (${st.heartbeat.scheduled})${st.heartbeat.problem ? `: ${st.heartbeat.problem}` : st.heartbeat.lastOkAt ? `, ran fine at ${st.heartbeat.lastOkAt}` : ""}` : st.heartbeat.installed ? "MISSING heartbeat (run start)" : "info    heartbeat not scheduled yet (run start)");
     if (st.cleanup?.problem) say(`MISSING cleanup: ${st.cleanup.problem}`);
     if (st.handbook?.problem) say(`MISSING handbook: ${st.handbook.problem}`);
+    if (st.restartLeftover?.problem) say(`MISSING restart: ${st.restartLeftover.problem}`);
+    if (st.piOrca) say(`warn    ${st.piOrca.text}`);
     say(`${st.controller.running ? "OK     " : "MISSING"} Controller on ${st.controller.host}${st.controller.statusAgeMin !== null ? ` (status.md ${st.controller.statusAgeMin} min old)` : ""}${st.controller.terminalProblem ? `: ${st.controller.terminalProblem}` : ""}`);
     const w = s.work;
     say(`\nDesigned features: ${w.designedFeatures.length ? w.designedFeatures.join(", ") : "none"}`);
     say(`Tickets: ${w.tickets.total ? Object.entries(w.tickets.byStatus).map(([k, v]) => `${v} ${k}`).join(", ") : w.tickets.unavailable ?? "none"}`);
+    if (w.tickets.waitingForYou?.length) say(`Waiting for the human (needs-info): ${w.tickets.waitingForYou.join(", ")}`);
+    if (w.tickets.notReadyToCode?.length) say(`Marked ready, not ready to code: ${w.tickets.notReadyToCode.map((t) => `${t.id} (${t.missing.join(", ")})`).join("; ")}`);
     say(`ADRs: ${w.adrs} · ARCHITECTURE.md: ${w.architecture ? "yes" : "no"} · glossary: ${w.glossary ? "yes" : "no"} · open debt: ${w.debtOpen}`);
     if (w.needsHuman.length) say(`Needs the human:\n  ${w.needsHuman.join("\n  ")}`);
+    if (w.waivers.count) say(`Waivers (a failed review decided to hold no blocker, ${w.waivers.count}):\n  ${w.waivers.list.map((x) => `${x.task} ${String(x.commit).slice(0, 10)} by the ${x.decider}, follow-up ${x.followUp}`).join("\n  ")}`);
   }
   say(`\nPhase: ${s.phase}\nNext:  ${s.next}`);
   for (const h of s.hints ?? []) say(`Hint:  ${h}`);
@@ -1414,7 +1530,30 @@ const CLEANUP_TRAP = "cleanup deletes only with --apply, so this handbook cleans
 // not know restart.md would not read what a restart left for it.
 const HANDBOOK_NEW = [["inbox\\.mjs --done", "reading the inbox with `node inbox.mjs` and `--done`"], ["restart\\.md", "`restart.md` after a restart"], ["cycle\\.mjs end", "ending a cycle with `node cycle.mjs end` (the marker that lets the heartbeat wake an idle Controller whatever Orca says)"]];
 const handbookMissing = (text) => HANDBOOK_NEW.filter(([re]) => !new RegExp(re).test(text)).map(([, what]) => what);
-const HANDBOOK_NOTE = "an older CONTROLLER.md you edited stays where it is (update and start never replace it) and its new version lies in .factory/new/.factory/controller/CONTROLLER.md, and start also puts it beside the kept file as CONTROLLER.md.new: merge it, then run start. Until then every non-empty inbox keeps waking the Controller, a Controller restarted by the heartbeat or by itself would not know what restart.md is, and an idle Controller that Orca reads as busy (a background `wait.mjs`) is reached only by the slower pointer";
+const HANDBOOK_NOTE = "an older CONTROLLER.md you edited stays on update and its new version lies in .factory/new/.factory/controller/CONTROLLER.md: merge it, then run start. Until then every non-empty inbox keeps waking the Controller, a Controller restarted by the heartbeat or by itself would not know what restart.md is, and an idle Controller that Orca reads as busy (a background `wait.mjs`) is reached only by the slower pointer";
+// doctor: the Orca on the Controller's host cannot do what a restart needs (`terminal create --keep-open`, controller/restart.mjs).
+// Read from `terminal create --help` there (read-only), on the host where the Controller runs, over ssh when it is a remote one.
+function orcaRestartNote(c, info) {
+  const ctl = controllerHost(c) ?? { kind: "local", name: "local" };
+  const o = ctl.kind === "local" ? JSON.stringify(ORCA_BIN) : '"$(command -v orca || command -v orca-ide)"';
+  const out = onController(ctl, `${o} terminal create --help 2>&1; echo @@; ${o} --version 2>&1`);
+  const [help = "", ver = ""] = String(out.stdout).split("@@\n");
+  if (out.status !== 0 || !help.includes("terminal create")) return;   // not installed there or not answering: other lines say so
+  if (/--keep-open\b/.test(help)) return;
+  const v = ver.match(/\d+(?:\.\d+)+/)?.[0];
+  const asks = [`the Controller's restart at ${c.hosts.controller.restart?.contextPercent ?? 50}% context`, ...(c.hosts.controller.hung?.restart === true ? ["hosts.controller.hung.restart"] : [])].join(" and ");
+  info(`Orca${v ? ` ${v}` : ""} on ${ctl.name} has no \`terminal create --keep-open\` (it has from ${KEEP_OPEN_FROM}): ${asks} make the new terminal without it, and a terminal Orca could not show (surface background) is revealed with \`terminal focus\`. Its help does not say a terminal closes with the session that made it; if a restart's new Controller ever vanishes with the old one, update Orca to ${KEEP_OPEN_FROM} or newer`);
+}
+// restart.pending.json in the Controller directory: a restart made a terminal it could not confirm closed (controller/restart.mjs).
+// It blocks every further restart until a person has looked in Orca and removed the file.
+function restartLeftoverStatus(c) {
+  const ctl = controllerHost(c) ?? { kind: "local", name: "local" };
+  const dir = heartbeatDir(c).replace(/^~(?=\/|$)/, "$HOME");
+  const out = onController(ctl, `f="${dir}/restart.pending.json"; [ -f "$f" ] && { echo present; cat "$f"; }`);
+  if (!String(out.stdout).startsWith("present")) return { problem: null };
+  let handle; try { handle = JSON.parse(String(out.stdout).slice(7)).handle; } catch { /* damaged file */ }
+  return { problem: `a restart left a terminal it could not confirm closed${typeof handle === "string" ? ` (${handle})` : " (no handle known)"}: look in Orca for a second "${c.project.name} · Controller" terminal, close it if it is one, then delete ${heartbeatDir(c)}/restart.pending.json (until then no restart is made)` };
+}
 function handbookStatus(c) {
   const ctl = controllerHost(c) ?? { kind: "local", name: "local" };
   const dir = heartbeatDir(c).replace(/^~(?=\/|$)/, "$HOME");
