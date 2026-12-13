@@ -119,6 +119,26 @@ test("a host that only shares the recorded ssh alias is not this machine: anothe
   w.done();
 });
 
+test("from a second clone on the Controller's machine, start and doctor say in one line why it is reached over ssh", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const second = path.join(w.base, "second-clone");
+  fs.cpSync(w.project, second, { recursive: true });   // its own .git: a clone, not a worktree
+  const from = (cmd) => spawnSync("node", [CLI, cmd], { cwd: second, encoding: "utf8", env: w.live }).stdout;
+  const hint = /This may be server itself, but this checkout is not that host's clone \(\S+\) or a worktree of it, so it is reached over ssh/;
+  assert.match(from("doctor"), hint);
+  assert.match(from("start"), hint);
+  // Nothing recorded, but the host's clone lies on this machine: it may still be that host.
+  fs.rmSync(w.markerFile);
+  assert.match(from("doctor"), hint);
+  // Neither: an unreachable host is only unreachable.
+  const c = JSON.parse(fs.readFileSync(path.join(second, "factory.config.json"), "utf8")); c.hosts.workers[0].projectDir = path.join(w.base, "not-here");
+  fs.writeFileSync(path.join(second, "factory.config.json"), JSON.stringify(c, null, 2) + "\n");
+  assert.doesNotMatch(from("doctor"), /This may be server|This checkout is that host's clone/);
+  w.done();
+});
+
 test("update, start and doctor on the Controller's own machine do locally what they would do over ssh, and never call ssh or rsync", () => {
   const w = world({ minimal: true });
   let r = w.run("update");

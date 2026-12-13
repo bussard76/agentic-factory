@@ -1190,8 +1190,13 @@ const laptopNote = (c) => {
 // True when `dir` is a clone (or worktree) of the repository this runs in: the same git common directory.
 const sameRepo = (dir) => sameRepository(dir, cwd);
 const selfHint = (h, c) => {
-  if (!sameRepo(cloneDir(h, c))) return "";
-  return ` This checkout is that host's clone (${cloneDir(h, c).replace(os.homedir(), "~")}): if this machine is ${h.name}, say so once with \`agentic-factory this-machine ${h.ssh}\`, and the CLI works here without ssh.`;
+  const dir = cloneDir(h, c), shown = dir.replace(os.homedir(), "~");
+  if (!sameRepo(dir)) {
+    // A second clone on the host itself: the target is recorded here, or the host's clone lies here.
+    if (!ownEntry()?.ssh.includes(h.ssh) && !fs.existsSync(path.join(dir, ".git"))) return "";
+    return ` This may be ${h.name} itself, but this checkout is not that host's clone (${shown}) or a worktree of it, so it is reached over ssh: if this machine is ${h.name}, run this in that clone.`;
+  }
+  return ` This checkout is that host's clone (${shown}): if this machine is ${h.name}, say so once with \`agentic-factory this-machine ${h.ssh}\`, and the CLI works here without ssh.`;
 };
 function thisMachine() {
   const c = fs.existsSync("factory.config.json") ? readConfig() : null;
