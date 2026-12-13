@@ -144,10 +144,10 @@ if (reason) {
   // this file is stopped, and the runner reports it (with the reason, in a file test/run.mjs lists with what the run left).
   if (reason.startsWith("the process")) {
     const c = chain[1];
-    if (underTest && c && isRunner(c.command) && byPid(rows())?.get(c.pid)?.since === c.since) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ }
+    if (underTest && c && isRunner(c.command) && byPid(rowsRetried())?.get(c.pid)?.since === c.since) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ }
   }
   else if (runner) try { fs.writeFileSync(path.join(path.dirname(scratch), `stopped-by-the-watchdog-${file}.txt`), `test file process ${file} was stopped: ${reason}\n`); } catch { /* only the reason is lost */ }
-  const last = byPid(rows());
+  const last = byPid(rowsRetried());
   if (last) remember(last);
   if (last?.get(file)?.since === fileSince) try { process.kill(file, "SIGKILL"); } catch { /* gone */ }
 } else if (runner && alive(runner)) await sleep(REPORT_GRACE_MS);

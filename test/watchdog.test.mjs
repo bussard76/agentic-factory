@@ -85,12 +85,12 @@ setTimeout(() => {}, 50_000);`);
 // --- the watchdog by itself, with a process listing that does not work -----------------------------
 const WATCHDOG = path.join(ROOT, "test/support/watchdog.mjs");
 // A stand-in test file, its temp directory and a process working in it, and the watchdog with `ps` from `bin` first in its PATH.
-function watched(script, { path: rest = "/usr/sbin:/usr/bin:/bin", maxMs = 1_200_000, env = {} } = {}) {
+function watched(script, { path: rest = "/usr/sbin:/usr/bin:/bin", maxMs = 1_200_000, env = {}, log } = {}) {
   const home = tempDir("af-wd-"), bin = path.join(home, "bin"), scratch = fs.realpathSync(fs.mkdtempSync(path.join(home, "scratch-")));
   fs.mkdirSync(bin);
   if (script) fs.writeFileSync(path.join(bin, "ps"), script, { mode: 0o755 });
   const file = spawn("sleep", ["40"], { stdio: "ignore" }), worker = spawn("sleep", ["41"], { cwd: scratch, detached: true, stdio: "ignore" });
-  const watch = { file: file.pid, scratch, maxMs, runner: 0, underTest: false, log: path.join(home, "af-test-watchdog.log") };
+  const watch = { file: file.pid, scratch, maxMs, runner: 0, underTest: false, log: log ?? path.join(home, "af-test-watchdog.log") };
   const dog = spawn(process.execPath, [WATCHDOG], { cwd: "/", stdio: "ignore", env: { PATH: rest ? `${bin}:${rest}` : bin, LC_ALL: "C", AF_WATCH: JSON.stringify(watch), ...env } });
   return { file, worker, dog, scratch, home, end: () => end(file.pid, worker.pid, dog.pid) };
 }
@@ -118,6 +118,16 @@ test("a ps that fails once is asked again", async () => {
     assert.ok(running(w.file) && running(w.worker) && fs.existsSync(w.scratch), "the live file is left alone");
     w.file.kill("SIGKILL");
     await waitUntil(() => !running(w.worker) && !fs.existsSync(w.scratch), { what: "the cleanup after the file" });
+  } finally { w.end(); }
+});
+
+test("a ps that fails once just as the file is to be stopped is asked again", async () => {
+  // fails on the first call after the reason went into the log: the look right before the kill
+  const dir = tempDir("af-flag-"), flag = path.join(dir, "failed"), log = path.join(dir, "log");
+  const w = watched(`#!/bin/sh\nif [ -e ${log} ] && [ ! -e ${flag} ]; then : > ${flag}; exit 1; fi\nexec /bin/ps "$@"\n`, { maxMs: 2000, log });
+  try {
+    await waitUntil(() => !running(w.file), { timeout: 15_000, what: "the file over its time limit to be stopped" });
+    assert.ok(fs.existsSync(flag), "the listing did fail");
   } finally { w.end(); }
 });
 
