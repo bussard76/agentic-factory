@@ -7,9 +7,10 @@
 // A waiting Controller is idle, so on the transition into that state ONE fixed line also goes into inbox.md (append-only for everybody;
 // a new complete line wakes the Controller through the heartbeat): fixed text plus the worker's key and dispatch id, never worker text.
 // stallwatch-notified.json remembers who was announced, so a restart or a later run does not repeat it; it is cleared when the wait ends.
-// Runs until killed. Usage: node stallwatch.mjs
+// Runs until killed, or until this file is gone (its Controller directory was removed). Usage: node stallwatch.mjs
 import "./cli.mjs";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { HOSTS, ORCA, RUNNER, SETTLED_STATES, SHOW_CALLS_MAX, config, file, isHelperTerminal, journal, knownSettled, onHost, orcaEnvArgsOn, readJson, trySh, workspacesOn, writeJson } from "./lib.mjs";
 // A shared host lists every project's terminals, and a title does not tell them apart. A terminal is this project's when workers.json
 // names its handle (start.mjs records it for every worker), or when its worktree lies in this project's workspace directory on that
@@ -155,6 +156,7 @@ for (;;) {
     }
   }
   for (const key of [...last.keys()]) if (!seen.has(key) && last.get(key) !== "GONE") { waitingNow.delete(key); report(key, "GONE", "worker"); }
-  await new Promise((r) => setTimeout(r, 120_000));
+  // 120 s until the next pass. A watcher whose own file is gone has nothing left to watch for and ends.
+  for (let i = 0; i < 24; i++) { await new Promise((r) => setTimeout(r, 5000)); if (!fs.existsSync(fileURLToPath(import.meta.url))) process.exit(0); }
 }
 function isAlive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }
