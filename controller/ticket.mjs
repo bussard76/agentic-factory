@@ -205,7 +205,7 @@ export function readyGate(id, text, { mode, started = false, reviewed = false, s
     message: `${id} is not ready to code: ${problems.join("; ")}. The Front agent's "sharpen the ticket" step fills this in (it assesses the ticket, writes the result into it and marks it ready). `
       + (reviewed ? "It is not stopped: its architecture spec review has passed, so work on it has begun."
         : enforce ? "steering.readyCheck is enforce, so the ticket is not taken: write it as \"Needs front agent\" in status.md and take the next ticket."
-        : "steering.readyCheck is warn, so the ticket is still taken; to stop such tickets, set steering.readyCheck to \"enforce\" in factory.config.json, run `agentic-factory update` and `start` (do it once `agentic-factory status` lists no ticket as not ready to code)."),
+        : "steering.readyCheck is warn, so the ticket is still taken; to stop such tickets, set steering.readyCheck to \"enforce\" in factory.config.json, run `agentic-factory update` and `start`; a factory.config.json tuned in the Controller directory is kept by start, so change it there too (do it once `agentic-factory status` lists no ticket as not ready to code)."),
   };
 }
 

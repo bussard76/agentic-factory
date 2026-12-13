@@ -8,7 +8,7 @@ import path from "node:path";
 import { controllerHost, expand, loadConfig } from "./hosts.mjs";
 
 const cfg = loadConfig(path.dirname(new URL(import.meta.url).pathname));
-const host = controllerHost(cfg);
+const host = controllerHost(cfg, (() => { try { return JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), "front-agent.json"), "utf8")).projectDir; } catch { return undefined; } })());
 const ctlDir = cfg.hosts.controller?.controllerDir ?? "~/controller";
 const clean = (s) => s.split("\n").filter((l) => !/pair|token|code=/i.test(l)).join("\n");
 const forward = (text) => {

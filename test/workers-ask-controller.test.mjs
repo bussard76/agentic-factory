@@ -80,7 +80,9 @@ console.log(JSON.stringify({ ok: true, result: a[1] === "worker-start" ? { dispa
     assert.equal(r.status, 0, r.stdout + r.stderr);
     return { out: JSON.parse(r.stdout.trim().split("\n").pop()), stderr: r.stderr };
   };
-  const waitFor = async (f) => { for (let i = 0; i < 300 && !fs.existsSync(f); i++) await new Promise((r) => setTimeout(r, 100)); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : ""; };
+  // Not merely there: the shell creates the file before it has written the line into it.
+  const written = (f) => fs.existsSync(f) && fs.statSync(f).size > 0;
+  const waitFor = async (f) => { for (let i = 0; i < 300 && !written(f); i++) await new Promise((r) => setTimeout(r, 100)); return written(f) ? fs.readFileSync(f, "utf8") : ""; };
   const workers = () => JSON.parse(fs.readFileSync(path.join(ctl, "workers.json"), "utf8"));
   return { dir, ws, run, agentLog, waitFor, workers };
 }

@@ -35,8 +35,8 @@ export function sections(text) {
   return out;
 }
 
-function probe(cfg) {
-  const host = controllerHost(cfg);
+function probe(cfg, projectDir) {
+  const host = controllerHost(cfg, projectDir);
   const dir = cfg.hosts?.controller?.controllerDir ?? "~/controller";
   if (host.kind === "local") {
     const file = path.join(expand(dir), "status.md"), healthFile = path.join(expand(dir), "heartbeat-health.md");
@@ -65,7 +65,7 @@ export function checkProject(project, prev, now = Date.now(), read = probe) {
   if (limitNote) next.limitNote = limitNote; else delete next.limitNote;
   let problem = "";
   try {
-    const { host, mtime, text, health = "" } = read(cfg);
+    const { host, mtime, text, health = "" } = read(cfg, project.projectDir);
     const ageMin = mtime ? Math.round((now / 1000 - mtime) / 60) : null;
     if (!mtime) problem = now - next.firstSeen >= NO_STATUS_GRACE_MS ? `NO STATUS: status.md missing on ${host} (Controller not started?)` : "";
     else if (ageMin > staleMin) problem = `STALE: status.md is ${ageMin} min old (limit ${staleMin})`;
