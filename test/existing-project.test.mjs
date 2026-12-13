@@ -128,6 +128,25 @@ test("the Front agent scripts read the Controller on this machine directly: no s
   w.done();
 });
 
+test("on the Controller's own machine the pi note reads this machine's settings, not the human's machine's, and status reads the waivers without ssh", () => {
+  const w = world();
+  const c = w.readConfig();
+  c.agents.default = "pi";
+  c.hosts.workers.unshift({ name: "laptop", kind: "local", orcaRepoId: "r0", capacity: { suiteWorkersMax: 2, readOnlyWorkersMax: 2 } });
+  w.writeConfig(c);
+  const pi = path.join(w.base, "pi");
+  fs.mkdirSync(pi); fs.writeFileSync(path.join(pi, "settings.json"), JSON.stringify({ packages: ["ask-user-x"] }));
+  fs.mkdirSync(w.ctl, { recursive: true });
+  fs.writeFileSync(path.join(w.ctl, "journal.ndjson"), JSON.stringify({ type: "waiver", by: "waiver.mjs", task: "T7", head: "a".repeat(40), decider: "owner", followUp: "T8", findings: [], ts: "2026-01-01T00:00:00Z" }) + "\n");
+  let r = w.run("doctor", { PI_CODING_AGENT_DIR: pi });
+  assert.match(r.stdout, /Found in pi's settings: server: ask-user-x/);
+  assert.match(r.stdout, /Not checked: laptop \(the human's own machine, not this one\)/);
+  r = w.run("status", { PI_CODING_AGENT_DIR: pi }, "--json");
+  assert.equal(JSON.parse(r.stdout).work.waivers.count, 1, r.stdout + r.stderr);
+  assert.deepEqual(w.calls("ssh"), [], "ssh was never called");
+  w.done();
+});
+
 test("a remote host that is not this machine is reported as before: update exits 1, doctor misses ssh, start fails its copy", () => {
   for (const marker of [false, "copied"]) {
     const w = world({ minimal: true, marker: false });

@@ -1228,12 +1228,15 @@ function piOrcaNoteSafe(c, opts) { try { return piOrcaNote(c, opts); } catch { r
 function piOrcaNote(c, { ssh = false } = {}) {
   const a = c?.agents ?? {};
   if ((a.runner ?? "orca") !== "orca" || !(a.default === "pi" || a.fallback?.agent === "pi" || Object.keys(a.piRoleModels ?? {}).length)) return null;
-  const workers = c.hosts?.workers?.length ? c.hosts.workers : [{ name: "local", kind: "local" }];
+  const workers = c.hosts?.workers?.length ? c.hosts.workers.map(eff) : [{ name: "local", kind: "local" }];
   const detected = [], unread = [], checked = [];
+  // Run on a configured host that is this machine, a host of kind local is the human's own machine (laptopNote).
+  const onHere = workers.some((h) => h.here);
   let localDone = false;
   for (const h of workers) {
     let names = null;
     if ((h.kind ?? "local") === "local") {
+      if (onHere && !h.here) { unread.push(`${h.name} (the human's own machine, not this one)`); continue; }
       if (localDone) continue;
       localDone = true;
       const dir = expandHome(process.env.PI_CODING_AGENT_DIR || "~/.pi/agent");
@@ -1314,7 +1317,7 @@ const hasControllerTerminal = (c) => Boolean(controllerTerminal(c)?.terminal);
 
 // The waivers in the Controller's journal (controller/waiver.mjs: the recorded decision of the Front agent or the owner that a failed review holds no blocker). Same host rules as status.md.
 function controllerWaivers(c) {
-  const ctl = c.hosts.workers.find((h) => h.name === c.hosts.controller.host);
+  const ctl = controllerHost(c);
   const file = `${c.hosts.controller.controllerDir ?? "~/controller"}/journal.ndjson`;
   let text = "";
   try { text = !ctl || ctl.kind === "local" ? (fs.existsSync(expandHome(file)) ? fs.readFileSync(expandHome(file), "utf8") : "") : sh("ssh", [...sshArgsFor(ctl), `f=${file}; grep -a '"type":"waiver"' "$f" 2>/dev/null`]); } catch { /* no journal: no waivers */ }
@@ -1524,13 +1527,15 @@ function heartbeatStatus(c) {
 // The calls of cleanup.mjs in a handbook that do not clean up: no --apply, and not a call that only looks (--help, or an unbracketed
 // --dry; the old handbook's `[--dry]` is an optional flag of a call that is meant to clean up).
 const cleanupCallsWithoutApply = (text) => [...String(text).matchAll(/node cleanup\.mjs[^`\n]*/g)].map((m) => m[0].trim()).filter((s) => !/--apply\b|--help\b|(?<!\[)--dry\b/.test(s));
-const CLEANUP_TRAP = "cleanup deletes only with --apply, so this handbook cleans up nothing (every cycle exits with code 3). A CONTROLLER.md you edited stays where it is (update and start never replace it); the new version lies in .factory/new/.factory/controller/CONTROLLER.md, and start also puts it beside the kept file as CONTROLLER.md.new: merge it, or add --apply to the call, then run start";
+// What happens to an edited handbook (bin/placement.mjs), said the same way wherever one is found outdated.
+const EDITED_HANDBOOK = "update keeps a CONTROLLER.md edited in the project, and start keeps one changed in the Controller directory since it installed it (without such a record it installs the new version and saves yours as CONTROLLER.md.backup-<date>). The new version lies in .factory/new/.factory/controller/CONTROLLER.md, and start also puts it beside a kept file as CONTROLLER.md.new";
+const CLEANUP_TRAP = `cleanup deletes only with --apply, so this handbook cleans up nothing (every cycle exits with code 3). ${EDITED_HANDBOOK}: merge it, or add --apply to the call, then run start`;
 // The handbook of an installation that kept an edited CONTROLLER.md (the new one lies in .factory/new/) may predate the heartbeat's
 // inbox and restart scripts: a Controller that does not know `inbox.mjs --done` leaves every inbox line waking it, and one that does
 // not know restart.md would not read what a restart left for it.
 const HANDBOOK_NEW = [["inbox\\.mjs --done", "reading the inbox with `node inbox.mjs` and `--done`"], ["restart\\.md", "`restart.md` after a restart"], ["cycle\\.mjs end", "ending a cycle with `node cycle.mjs end` (the marker that lets the heartbeat wake an idle Controller whatever Orca says)"]];
 const handbookMissing = (text) => HANDBOOK_NEW.filter(([re]) => !new RegExp(re).test(text)).map(([, what]) => what);
-const HANDBOOK_NOTE = "an older CONTROLLER.md you edited stays on update and its new version lies in .factory/new/.factory/controller/CONTROLLER.md: merge it, then run start. Until then every non-empty inbox keeps waking the Controller, a Controller restarted by the heartbeat or by itself would not know what restart.md is, and an idle Controller that Orca reads as busy (a background `wait.mjs`) is reached only by the slower pointer";
+const HANDBOOK_NOTE = `if you edited it: ${EDITED_HANDBOOK}: merge it, then run start. Until then every non-empty inbox keeps waking the Controller, a Controller restarted by the heartbeat or by itself would not know what restart.md is, and an idle Controller that Orca reads as busy (a background \`wait.mjs\`) is reached only by the slower pointer`;
 // doctor: the Orca on the Controller's host cannot do what a restart needs (`terminal create --keep-open`, controller/restart.mjs).
 // Read from `terminal create --help` there (read-only), on the host where the Controller runs, over ssh when it is a remote one.
 function orcaRestartNote(c, info) {
