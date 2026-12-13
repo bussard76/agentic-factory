@@ -37,7 +37,7 @@ process.on("SIGTERM", () => process.exit(0));
 const cfg = loadConfig(HERE);
 // A bot took over (hosts.frontAgent.kind = orca-bot): a schedule left from before, for example a cron line, stays silent.
 if (cfg.hosts?.frontAgent?.kind === "orca-bot") process.exit(0);
-const host = controllerHost(cfg);
+const host = controllerHost(cfg, (() => { try { return JSON.parse(fs.readFileSync(here("front-agent.json"), "utf8")).projectDir; } catch { return undefined; } })());
 const { limit: STALE_MIN, note: LIMIT_NOTE } = staleLimit(cfg);
 const ctlDir = cfg.hosts.controller?.controllerDir ?? "~/controller";
 const WORKTREE_MAX = (host.capacity?.suiteWorkersMax ?? cfg.capacity?.suiteWorkersMax ?? 4) + (host.capacity?.readOnlyWorkersMax ?? cfg.capacity?.readOnlyWorkersMax ?? 4) + 2;

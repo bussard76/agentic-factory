@@ -92,6 +92,33 @@ test("this-machine records an ssh target that does not resolve here, and refuses
   w.done();
 });
 
+test("a host that only shares the recorded ssh alias is not this machine: another clone, or another sshConfig resolving it, in the CLI and the Front scripts", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const own = w.readConfig(), ownFa = fs.readFileSync(path.join(w.fa, "factory.config.json"), "utf8");
+  const elsewhere = path.join(w.base, "other-clone"); fs.mkdirSync(elsewhere); w.git(elsewhere, "init", "-q");
+  for (const [what, change] of [["a host whose clone is another repository", { projectDir: elsewhere }], ["the same alias resolved by another sshConfig", { sshConfig: "~/.ssh/other-config" }]]) {
+    const c = structuredClone(own); Object.assign(c.hosts.workers[0], change); w.writeConfig(c);
+    assert.match(w.run("this-machine").stdout, /server .*: another machine, reached over ssh/, what);
+    w.forget();
+    assert.match(w.run("doctor").stdout, /MISSING ssh \S+@alias reachable/, what);
+    assert.ok(w.calls("ssh").length, `${what}: reached over ssh`);
+    // The Front scripts judge by their own copy of the config and the project they belong to.
+    const fa = JSON.parse(ownFa); Object.assign(fa.hosts.workers[0], change);
+    fs.writeFileSync(path.join(w.fa, "factory.config.json"), JSON.stringify(fa));
+    w.forget();
+    spawnSync("node", [path.join(w.fa, "statuswatch.mjs")], { encoding: "utf8", env: w.live });
+    assert.ok(w.calls("ssh").length, `${what}: the status watch uses ssh`);
+    fs.writeFileSync(path.join(w.fa, "factory.config.json"), ownFa);
+  }
+  // Declared again for the other sshConfig, on purpose: then it counts.
+  const c = structuredClone(own); c.hosts.workers[0].sshConfig = "~/.ssh/other-config"; w.writeConfig(c);
+  assert.equal(w.run("this-machine", {}, ALIAS).status, 0);
+  assert.match(w.run("this-machine").stdout, /server .*: this machine, handled locally/);
+  w.done();
+});
+
 test("update, start and doctor on the Controller's own machine do locally what they would do over ssh, and never call ssh or rsync", () => {
   const w = world({ minimal: true });
   let r = w.run("update");

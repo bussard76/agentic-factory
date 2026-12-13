@@ -10,7 +10,7 @@ import { check } from "../controller/cli.mjs";
 import { readyMode, readyProblems, statusOf } from "../controller/ticket.mjs";
 import { KEEP_OPEN_FROM, controllerPlaces, controllerSession, createArgs, createdHandle, locateController } from "../controller/controller-terminal.mjs";
 import { heartbeatCronCheckScript, heartbeatCronScript, heartbeatLabel, heartbeatPlist, statusWatchCronScript, statusWatchLabel, statusWatchPlist } from "./heartbeat-cron.mjs";
-import { hostName, isThisMachine, machineId, markerFile, ownEntry, readMarker, sshUser, staleLimit } from "../front-agent/hosts.mjs";
+import { cloneDirOf, hostName, isThisMachine, sameRepository, machineId, markerFile, ownEntry, readMarker, sshUser, staleLimit } from "../front-agent/hosts.mjs";
 import { patchJson } from "./json-patch.mjs";
 import { RECORD, diffKeys, hash16, isConfig, isEditable, missingKeys, planPlacement, probeSource } from "./placement.mjs";
 import { applyReadGrants } from "./read-grants.mjs";
@@ -1177,9 +1177,9 @@ const sshArgsFor = (h) => [...(h.sshConfig ? ["-F", expandHome(h.sshConfig)] : [
 // its crontab is this user's, its Orca is the local one. That is resolved here, once, in the host lists the commands use; the config
 // itself and what is rendered from it (templateVars) still describe the host as the other machines see it, so a laptop and the server
 // render the same files. Which host is this machine is the marker's to say (`this-machine`, front-agent/hosts.mjs), never a guess.
-const eff = (h) => (h && h.kind === "remote" && isThisMachine(h) ? { ...h, kind: "local", orcaEnvironment: "", here: true } : h);
-const hostsOf = (c) => (c.hosts.workers ?? []).map(eff);
-const cloneDir = (h, c) => expandHome(h.projectDir ?? `${h.projectsDir ?? "~/projects"}/${c.project.name}`);
+const eff = (h, c) => (h && h.kind === "remote" && isThisMachine(h, c.project?.name, cwd) ? { ...h, kind: "local", orcaEnvironment: "", here: true } : h);
+const hostsOf = (c) => (c.hosts.workers ?? []).map((h) => eff(h, c));
+const cloneDir = (h, c) => cloneDirOf(h, c.project.name);
 // A worker host the config calls local, seen from a machine that is a configured remote host, is the human's own machine.
 const laptopNote = (c) => {
   if (!hostsOf(c).some((h) => h.here)) return;
@@ -1188,9 +1188,7 @@ const laptopNote = (c) => {
 };
 // The one thing a person has to tell a machine: that a host with an ssh target it cannot resolve is itself.
 // True when `dir` is a clone (or worktree) of the repository this runs in: the same git common directory.
-const sameRepo = (dir) => {
-  try { const common = spawnSync("git", ["-C", dir, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).stdout?.trim(); return Boolean(common) && fs.realpathSync(path.resolve(dir, common)) === gitCommonDir(); } catch { return false; }
-};
+const sameRepo = (dir) => sameRepository(dir, cwd);
 const selfHint = (h, c) => {
   if (!sameRepo(cloneDir(h, c))) return "";
   return ` This checkout is that host's clone (${cloneDir(h, c).replace(os.homedir(), "~")}): if this machine is ${h.name}, say so once with \`agentic-factory this-machine ${h.ssh}\`, and the CLI works here without ssh.`;
@@ -1209,7 +1207,7 @@ function thisMachine() {
   if (!target) {
     const own = ownEntry(marker);
     say(marker.missing ? "No host is recorded as this machine." : `Recorded in ${markerFile().replace(os.homedir(), "~")}: ${marker.machines.map((e) => `${e.hostname} (${e.ssh.join(", ")})${isOwn(e) ? " ← this machine" : ""}`).join("; ")}${own ? "" : ". None of it counts for this machine (another machine, another host name, or no machine id here)"}`);
-    if (c) for (const h of c.hosts.workers.filter((h) => h.kind === "remote")) say(`  ${h.name} (${h.ssh}): ${isThisMachine(h) ? "this machine, handled locally" : "another machine, reached over ssh"}`);
+    if (c) for (const h of c.hosts.workers.filter((h) => h.kind === "remote")) say(`  ${h.name} (${h.ssh}): ${isThisMachine(h, c.project.name, cwd) ? "this machine, handled locally" : "another machine, reached over ssh"}`);
     return;
   }
   if (!machineId()) { say("This machine has no machine id (/etc/machine-id, IOPlatformUUID), so a record could not be told from another machine's: nothing recorded."); process.exit(1); }
@@ -1221,7 +1219,10 @@ function thisMachine() {
   // An ssh target that answers from here is either another machine or one this machine can already reach: marking it would send the work to the wrong place.
   const r = spawnSync("ssh", [...(hosts[0]?.sshConfig ? ["-F", expandHome(hosts[0].sshConfig)] : []), "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", target, "echo ok"], { encoding: "utf8" });
   if (r.stdout?.trim() === "ok") { say(`${target} answers over ssh from here, so the CLI reaches it that way already (or it is another machine). Nothing recorded; only a target that does not resolve here but is this machine needs this.`); return; }
-  save([...marker.machines.filter((e) => !isOwn(e)), { machineId: machineId(), hostname: hostName(), ssh: [...new Set([...(ownEntry(marker)?.ssh ?? []), target])] }]);
+  // The target is declared with the sshConfig that resolves it for this project (isThisMachine compares both).
+  const { [target]: _before, ...configs } = ownEntry(marker)?.sshConfig ?? {};
+  if (hosts[0]?.sshConfig) configs[target] = hosts[0].sshConfig;
+  save([...marker.machines.filter((e) => !isOwn(e)), { machineId: machineId(), hostname: hostName(), ssh: [...new Set([...(ownEntry(marker)?.ssh ?? []), target])], ...(Object.keys(configs).length ? { sshConfig: configs } : {}) }]);
   say(`Recorded: ${target} is this machine (${hostName()}, ${markerFile().replace(os.homedir(), "~")}). update, doctor, start and status now do locally what they would do over ssh. If this machine is cloned, the clone must get its own machine id or host name, or run \`agentic-factory this-machine --forget\`.`);
 }
 
@@ -1246,7 +1247,7 @@ function piOrcaNoteSafe(c, opts) { try { return piOrcaNote(c, opts); } catch { r
 function piOrcaNote(c, { ssh = false } = {}) {
   const a = c?.agents ?? {};
   if ((a.runner ?? "orca") !== "orca" || !(a.default === "pi" || a.fallback?.agent === "pi" || Object.keys(a.piRoleModels ?? {}).length)) return null;
-  const workers = c.hosts?.workers?.length ? c.hosts.workers.map(eff) : [{ name: "local", kind: "local" }];
+  const workers = c.hosts?.workers?.length ? hostsOf(c) : [{ name: "local", kind: "local" }];
   const detected = [], unread = [], checked = [];
   // Run on a configured host that is this machine, a host of kind local is the human's own machine (laptopNote).
   const onHere = workers.some((h) => h.here);
