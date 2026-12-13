@@ -308,6 +308,12 @@ test("issues: with warn (or no key) the issue is listed and claimed, with the me
   assert.equal(calls().filter((a) => a[0] === "issue" && a[1] === "edit").length, 1);
 });
 
+test("the warn message says that a config tuned in the Controller directory needs the setting changed there too", () => {
+  const bad = ticket().replace(/^Assessed:.*$/m, "");
+  assert.match(readyGate("T05", bad, { mode: "warn" }).message, /run `agentic-factory update` and `start`; a factory\.config\.json tuned in the Controller directory is kept by start, so change it there too/);
+  assert.doesNotMatch(readyGate("T05", bad, { mode: "enforce" }).message, /tuned in the Controller directory/);
+});
+
 test("lib.mjs has no reading of its own: its ticketLevel is the one of ticket.mjs", () => {
   const lib = fs.readFileSync(path.join(ROOT, "controller/lib.mjs"), "utf8");
   assert.match(lib, /export \{ ticketLevel \} from "\.\/ticket\.mjs";/);
