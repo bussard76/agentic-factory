@@ -632,7 +632,7 @@ test("a hooks directory that is a link to git's own never makes a generated hook
   const git = (...args) => new Promise((resolve) => {
     const child = spawn("git", args, { cwd: h.project, env: h.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let out = ""; child.stdout.on("data", (b) => { out += b; }); child.stderr.on("data", (b) => { out += b; });
-    const late = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } }, scaled(20_000));
+    const late = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } }, 10_000);
     child.on("close", (status, signal) => { clearTimeout(late); resolve({ status, signal, out }); });
   });
   fs.writeFileSync(path.join(h.project, "a.txt"), "a\n");
