@@ -747,6 +747,7 @@ function placeBundle({ host, dir, bundle, only, apply, read = [] }) {
   const stage = fs.mkdtempSync(path.join(os.tmpdir(), "af-place-")), fresh = fs.mkdtempSync(path.join(os.tmpdir(), "af-place-"));
   const copyOut = (from) => {
     if (host.kind === "local") { copyTreeAtomic(from, expandHome(dir)); return ""; }
+    fs.chmodSync(from, probe.mode ?? 0o755);   // rsync -a gives the destination directory the source's mode, and a temporary one is 0700
     const r = spawnSync("rsync", ["-a", "-e", rsyncShell(host), `${from}/`, `${host.ssh}:${dir}/`], { encoding: "utf8" });
     return r.status === 0 ? "" : (r.stderr || "rsync failed").trim().slice(0, 200);
   };

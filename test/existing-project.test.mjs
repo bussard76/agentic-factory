@@ -328,6 +328,10 @@ test("a remote host's Controller directory is looked at over ssh with the real p
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /Controller bundle: server:\S*controller-demo/);
   assert.ok(fs.existsSync(path.join(w.ctl, ".factory-installed.json")), "the record was written over rsync");
+  // The copies come from temporary directories (0700): the destination keeps its own mode, a new one is not private either.
+  const mode = () => fs.statSync(w.ctl).mode & 0o777;
+  assert.equal(mode(), 0o755, "a directory start created");
+  fs.chmodSync(w.ctl, 0o750);
   fs.appendFileSync(path.join(w.ctl, "CONTROLLER.md"), "\nOur own rule.\n");
   fs.appendFileSync(path.join(w.project, ".factory/controller/heartbeat.mjs"), "\n// a newer heartbeat\n");
   fs.appendFileSync(path.join(w.ctl, "lib.mjs"), "\n// ours, on the server\n");
@@ -338,6 +342,7 @@ test("a remote host's Controller directory is looked at over ssh with the real p
   r = w.run("start");
   assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /keep\s+server:\S*controller-demo\/CONTROLLER\.md .*→ new version beside it/);
+  assert.equal(mode(), 0o750, "a mode someone set stays");
   assert.match(fs.readFileSync(path.join(w.ctl, "CONTROLLER.md"), "utf8"), /Our own rule\./);
   assert.equal(fs.readFileSync(path.join(w.ctl, "CONTROLLER.md.new"), "utf8"), fs.readFileSync(path.join(w.project, ".factory/controller/CONTROLLER.md"), "utf8"));
   assert.match(fs.readFileSync(path.join(w.ctl, "heartbeat.mjs"), "utf8"), /a newer heartbeat/, "a file nobody changed there is replaced");

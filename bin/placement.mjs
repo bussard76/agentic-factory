@@ -35,6 +35,7 @@ import fs from "node:fs"; import os from "node:os"; import path from "node:path"
 const dir = (process.argv[2] ?? "").replace(/^~(?=\\/|$)/, os.homedir());
 const h = (b) => createHash("sha256").update(b).digest("hex").slice(0, 16);
 const out = { dirExists: fs.existsSync(dir), files: {}, execs: {}, texts: {}, record: {} };
+try { out.mode = fs.statSync(dir).mode & 0o7777; } catch { /* absent */ }
 for (const r of ${JSON.stringify(rels)}) { try { out.files[r] = h(fs.readFileSync(path.join(dir, r))); out.execs[r] = (fs.statSync(path.join(dir, r)).mode & 0o100) !== 0; } catch { out.files[r] = null; } }
 for (const r of ${JSON.stringify(read)}) { try { out.texts[r] = fs.readFileSync(path.join(dir, r), "utf8"); } catch { /* absent */ } }
 try { out.record = JSON.parse(fs.readFileSync(path.join(dir, ${JSON.stringify(RECORD)}), "utf8")).files ?? {}; } catch { /* no record yet */ }
