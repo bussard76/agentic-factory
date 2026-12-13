@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tempDir } from "./support/cleanup.mjs";
+import { limitMs, tempDir } from "./support/cleanup.mjs";
 import { sleep, waitUntil } from "./support/wait.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -173,4 +173,25 @@ test("a detached grandchild with a relative command line, whose parent has exite
     run.kill("SIGKILL");
     await waitUntil(() => !alive(pid), { what: "the grandchild to be ended" });
   } finally { run.kill("SIGKILL"); if (pid) end(pid); }
+});
+
+// --- the time limit ---------------------------------------------------------------------------------
+test("a jump of the wall clock, as after a laptop's sleep, does not count towards the time limit", async () => {
+  const jump = path.join(tempDir("af-clock-"), "jump.mjs");
+  fs.writeFileSync(jump, "const real = Date.now; setTimeout(() => { Date.now = () => real() + 86_400_000; }, 1500).unref();");
+  const w = watched(null, { env: { NODE_OPTIONS: `--import ${pathToFileURL(jump).href}` } });
+  try {
+    await sleep(4500);
+    assert.ok(running(w.file), "the test file lives"); assert.ok(running(w.worker), "what it started lives");
+  } finally { w.end(); }
+});
+
+test("AF_TEST_MAX_MINUTES=0 switches the time limit off", async () => {
+  assert.equal(limitMs(undefined), 20 * 60_000); assert.equal(limitMs("nonsense"), 20 * 60_000); assert.equal(limitMs("0.5"), 30_000);
+  assert.equal(limitMs("0"), 0);
+  const w = watched(null, { maxMs: 0 });
+  try {
+    await sleep(3000);
+    assert.ok(running(w.file), "the test file lives");
+  } finally { w.end(); }
 });

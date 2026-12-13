@@ -111,12 +111,14 @@ function cleanup() {
   return problems;
 }
 
+// The watchdog's time limit for a test file, from AF_TEST_MAX_MINUTES: default 20 minutes; 0 switches it off (for a debugger session).
+export function limitMs(value) { const minutes = value?.trim() ? Number(value) : NaN; return (minutes >= 0 ? minutes : 20) * 60_000; }
+
 // The watchdog of this file: its own process group, so that a signal to the run's group does not reach it, nothing of this file's
 // output held open, and its input in the environment, so that its command line does not name the scratch directory.
 function startWatchdog() {
-  const minutes = Number(process.env.AF_TEST_MAX_MINUTES);
   const watch = {
-    file: process.pid, scratch, maxMs: (minutes > 0 ? minutes : 20) * 60_000, runner: Number(process.env.AF_TEST_RUN_PID) || 0,
+    file: process.pid, scratch, maxMs: limitMs(process.env.AF_TEST_MAX_MINUTES), runner: Number(process.env.AF_TEST_RUN_PID) || 0,
     underTest: !!process.env.NODE_TEST_CONTEXT, detached: process.env.AF_TEST_DETACHED === "1",
     // under test/run.mjs the temp folder is the run's own, which goes with the run: the log goes into the one outside it
     log: path.join(process.env.AF_TEST_OUTER_TMP || path.dirname(scratch), "af-test-watchdog.log"),

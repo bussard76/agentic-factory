@@ -141,7 +141,7 @@ Demo data reproduces the **shapes** of the real data (link syntax, time zones, m
 A test suite that starts processes needs something that ends them when the run is stopped from outside. In the factory's own suite that is a watchdog process per test file (`test/support/watchdog.mjs`):
 
 - It ends a run whose starter is gone. A run that is meant to outlive its starter (`nohup`, a launcher that backgrounds it and returns) sets `AF_TEST_DETACHED=1`.
-- It stops a test file that runs longer than `AF_TEST_MAX_MINUTES` minutes (default 20).
+- It stops a test file that runs longer than `AF_TEST_MAX_MINUTES` minutes (default 20; `0` switches the limit off, for a debugger session).
 - When it ends a run or a file, it appends the reason to `af-test-watchdog.log` in the temp folder (`$TMPDIR`, or `/tmp`).
 
 ## Fixed rules

@@ -7,7 +7,7 @@
 //   - a process between the file and whoever started the run is gone or has a new parent: `node --test`, test/run.mjs, npm or their
 //     starter was killed, or the terminal was closed,
 //   - the file's temp directory was removed under it,
-//   - the file has run longer than AF_TEST_MAX_MINUTES (default 20).
+//   - the file has run longer than AF_TEST_MAX_MINUTES (default 20; 0: no limit).
 // Once the file's process is gone, whatever it left running is stopped and its temp directory removed. Then this process ends.
 //
 // What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (same pid
@@ -19,7 +19,9 @@ import { spawnSync } from "node:child_process";
 import { ledgerEntries, rows, rowsRetried } from "./procs.mjs";
 
 const { file, scratch, maxMs, runner, underTest, detached, log } = JSON.parse(process.env.AF_WATCH);
-const start = Date.now();
+// Times are read from the monotonic clock: a wall clock that jumps (a forward correction, a laptop's sleep) ends no file.
+const clock = () => performance.now();
+const start = clock();
 const TICK = 1000;
 const SCRATCH_GONE_MS = 10_000;   // the file itself removes its directory just before it ends
 const REPORT_GRACE_MS = 10_000;   // test/run.mjs is alive: it looks first, so that it can name what a killed file left
@@ -112,11 +114,11 @@ while (fileSince !== undefined) {
   if (!now || (!now.has(file) && alive(file))) { if (!alive(file)) break; await sleep(TICK); continue; }   // no listing to go by
   if (now.get(file)?.since !== fileSince) break;
   remember(now);
-  scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || Date.now();
+  scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || clock();
   // AF_TEST_DETACHED=1: the run is meant to outlive whoever started it (nohup, a daemonizing launcher). The other reasons stay.
   if (!detached && (bornOrphan || (runner && !alive(runner)) || chain.some((c) => now.get(c.pid)?.ppid !== c.ppid))) reason = "the process that started the test run is gone";
-  else if (scratchGoneSince && Date.now() - scratchGoneSince > SCRATCH_GONE_MS) reason = "its temp directory was removed";
-  else if (Date.now() - start > maxMs) reason = `it ran longer than ${Math.round(maxMs / 60000 * 100) / 100} minutes (AF_TEST_MAX_MINUTES)`;
+  else if (scratchGoneSince && clock() - scratchGoneSince > SCRATCH_GONE_MS) reason = "its temp directory was removed";
+  else if (maxMs && clock() - start > maxMs) reason = `it ran longer than ${Math.round(maxMs / 60000 * 100) / 100} minutes (AF_TEST_MAX_MINUTES)`;
   if (reason) break;
   await sleep(TICK);
 }
