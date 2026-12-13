@@ -167,6 +167,28 @@ test("a readyCheck the project switched to enforce is not claimed for a tuned Co
   w.done();
 });
 
+test("a Controller config that could not be read is said to be unread: doctor and status claim no readyCheck for it, invalid or unreachable", () => {
+  const ticket = (w) => { fs.mkdirSync(path.join(w.project, "docs/tasks"), { recursive: true }); fs.writeFileSync(path.join(w.project, "docs/tasks/T01-x.md"), "# T01: x\n\nStatus: ready\n"); };
+  const unread = /Which steering\.readyCheck the Controller runs on is not known: its factory\.config\.json was not read/;
+  const claims = /The Controller does not take them|the Controller still takes them|so the Controller/;
+  const check = (w, what) => {
+    for (const out of [w.run("doctor").stdout, JSON.parse(w.run("status", {}, "--json").stdout).hints.join("\n")]) { assert.match(out, unread, what); assert.doesNotMatch(out, claims, what); }
+  };
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  ticket(w);
+  // Not there yet: the project's setting is what start installs.
+  assert.match(w.run("doctor").stdout, /The Controller does not take them \(steering\.readyCheck is enforce\)/);
+  assert.equal(w.run("start").status, 0);
+  fs.writeFileSync(path.join(w.ctl, "factory.config.json"), '{"project":{"name":"demo"},}');
+  check(w, "invalid JSON");
+  w.done();
+  const far = world({ marker: false });   // the Controller's host does not answer
+  ticket(far);
+  check(far, "unreachable");
+  far.done();
+});
+
 test("a remote host that is not this machine is reported as before: update exits 1, doctor misses ssh, start fails its copy", () => {
   for (const marker of [false, "copied"]) {
     const w = world({ minimal: true, marker: false });

@@ -964,10 +964,13 @@ function readTickets(c) {
   return { tickets, needsHuman };
 }
 /** The steering.readyCheck the Controller runs on: its own config's. `start` keeps a tuned copy (bin/placement.mjs), so a later change of the
- *  project's setting may not be in it. Without a readable copy of this project's there, the project's. */
+ *  project's setting may not be in it. Where there is no config of this project's there, the project's (start installs that one). null when
+ *  the copy could not be read: the host did not answer, or it is not valid JSON. */
 function controllerReadyMode(c) {
-  const out = onController(controllerHost(c) ?? { kind: "local", name: "local" }, `cat "${heartbeatDir(c).replace(/^~(?=\/|$)/, "$HOME")}/factory.config.json" 2>/dev/null`);
-  try { const own = JSON.parse(out.stdout); return readyMode(own.project?.name === c.project.name ? own : c); } catch { return readyMode(c); }
+  const out = onController(controllerHost(c) ?? { kind: "local", name: "local" }, `f="${heartbeatDir(c).replace(/^~(?=\/|$)/, "$HOME")}/factory.config.json"; if [ -e "$f" ]; then cat "$f"; else echo @@absent; fi`);
+  if (out.status !== 0) return null;
+  if (String(out.stdout).trim() === "@@absent") return readyMode(c);
+  try { const own = JSON.parse(out.stdout); return readyMode(own.project?.name === c.project.name ? own : c); } catch { return null; }
 }
 /** What doctor and the status hint say about tickets marked ready that are not ready to code, with what to do about it in this project's setting.
  *  `runs` is the Controller's mode (controllerReadyMode). */
@@ -975,7 +978,8 @@ function notReadyText(c, list, runs) {
   const named = list.slice(0, 20).map((t) => `${t.id}: ${t.missing.join(", ")}`).join("; ") + (list.length > 20 ? `; and ${list.length - 20} more` : "");
   const says = readyMode(c);
   return `${list.length} ticket${list.length > 1 ? "s are" : " is"} marked ready but not ready to code (${named}): sharpen ${list.length > 1 ? "them" : "it"} (assess, write the result into the ticket). `
-    + (runs !== says ? `steering.readyCheck is ${says} in the project, but ${runs} in the Controller's own factory.config.json, so the Controller ${runs === "warn" ? "still takes them" : "does not take them"}: run start; a config tuned there is kept by start, so change it there too`
+    + (runs === null ? `Which steering.readyCheck the Controller runs on is not known: its factory.config.json was not read (the host did not answer, or the file is not valid JSON). The project's says ${says}`
+      : runs !== says ?`steering.readyCheck is ${says} in the project, but ${runs} in the Controller's own factory.config.json, so the Controller ${runs === "warn" ? "still takes them" : "does not take them"}: run start; a config tuned there is kept by start, so change it there too`
       : runs === "warn" ? "steering.readyCheck is warn, so the Controller still takes them; once they are sharpened, set it to enforce in factory.config.json, then run update and start" : "The Controller does not take them (steering.readyCheck is enforce)");
 }
 
@@ -1397,10 +1401,10 @@ function collectStatus() {
   const features = fs.existsSync("design") ? fs.readdirSync("design", { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : [];
   const { tickets, needsHuman } = readTickets(c);
   ctl.needs.push(...needsHuman);
-  const readyCheck = tickets.notReadyToCode.length ? controllerReadyMode(c) : readyMode(c), inProgress = c.steering?.inProgressLabel ?? "in-progress";
+  const runs = tickets.notReadyToCode.length ? controllerReadyMode(c) : readyMode(c), inProgress = c.steering?.inProgressLabel ?? "in-progress";
   const n = (k) => tickets.byStatus[k] ?? 0;
   // With the check on enforce a ready ticket that is not ready to code is not taken, so it is no running work.
-  const stuck = readyCheck === "warn" ? 0 : tickets.notReadyToCode.length;
+  const stuck = (runs ?? readyMode(c)) === "warn" ? 0 : tickets.notReadyToCode.length;   // unread: counted by the project's setting
   const readyCount = c.steering.mode === "github-issues" ? n(c.steering.readyLabel ?? "ready-for-agent") : n("ready");   // the one state that means ready to code in this mode
   const active = readyCount - stuck + n("building") + n("review") + n("passed") + n(inProgress);
   const drafts = n("draft") + n("needs-triage") + n("needs-info") + stuck;
@@ -1430,7 +1434,7 @@ function collectStatus() {
     ...(s.setup.handbook?.advice ? [s.setup.handbook.advice] : []),
     ...(s.setup.gate.sharedLeftover ? ["a shared gate is still in ~/.local/bin: this project does not use it (its gate is in its Controller directory); delete it once no older project on this host uses it"] : []),
     ...(s.work.tickets.waitingForYou?.length ? [`${s.work.tickets.waitingForYou.length} ticket${s.work.tickets.waitingForYou.length > 1 ? "s wait" : " waits"} for the human's answer (needs-info: ${s.work.tickets.waitingForYou.join(", ")}): put them in the status table, ask the open questions one at a time`] : []),
-    ...(s.work.tickets.notReadyToCode?.length ? [notReadyText(c, s.work.tickets.notReadyToCode, readyCheck)] : []),
+    ...(s.work.tickets.notReadyToCode?.length ? [notReadyText(c, s.work.tickets.notReadyToCode, runs)] : []),
     ...(!s.work.glossary ? ["the business terms are not written down yet (no GLOSSARY.md): capture them with domain-modeling while specifying"] : []),
     ...(c.architecture?.mode === undefined ? ["no decision on ARCHITECTURE.md yet: ask the human, then set architecture.mode to architect or off in factory.config.json and run update"] : []),
     ...(c.architecture?.mode === "architect" && !s.work.architecture ? ["no ARCHITECTURE.md yet: the Controller starts the baseline (mkspec baseline)"] : []),
