@@ -695,8 +695,8 @@ function appendGitignore(lines) { const p = ".gitignore"; const cur = fs.existsS
 // bundle's, which is what start installs where nothing was changed.
 function warnCleanupTrap(where = ".factory/controller/CONTROLLER.md", text) {
   const f = ".factory/controller/CONTROLLER.md";
-  const body = text ?? (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : "");
-  if (!body) return;
+  const body = text ?? (fs.existsSync(f) ? fs.readFileSync(f, "utf8") : undefined);
+  if (body === undefined) return;   // no handbook at all; an empty one is a handbook that mentions nothing
   const calls = cleanupCallsWithoutApply(body);
   if (calls.length) say(`\nWARNING: ${where} calls cleanup without --apply (\`${calls[0]}\`): ${CLEANUP_TRAP}.`);
   const missing = handbookMissing(body);

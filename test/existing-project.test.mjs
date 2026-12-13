@@ -496,6 +496,31 @@ test("a kept handbook without `cycle.mjs start` is an info line in doctor and a 
   w.done();
 });
 
+test("a kept CONTROLLER.md that is empty gets the outdated-handbook warning from update and start", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  fs.writeFileSync(path.join(w.ctl, "CONTROLLER.md"), "");
+  for (const cmd of ["update", "start"]) assert.match(w.run(cmd).stdout, /WARNING: \S*CONTROLLER\.md does not mention reading the inbox/, cmd);
+  w.done();
+});
+
+test("a config that differs from the project's only in line ends is not tuned: it takes the project's next change", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const own = path.join(w.ctl, "factory.config.json"), crlf = () => fs.writeFileSync(own, fs.readFileSync(own, "utf8").replace(/\n/g, "\r\n"));
+  crlf();
+  let r = w.run("start");
+  assert.deepEqual(r.stdout.split("\n").filter((l) => /factory\.config\.json/.test(l)), []); assert.equal(fs.readdirSync(w.ctl).some((f) => f.startsWith("factory.config.json.")), false, "nothing kept, nothing to save");
+  crlf();
+  const c = w.readConfig(); c.reviews.maxRounds = 7; w.writeConfig(c);
+  assert.equal(w.run("update").status, 0);
+  r = w.run("start");
+  assert.equal(JSON.parse(fs.readFileSync(own, "utf8")).reviews.maxRounds, 7, r.stdout);
+  w.done();
+});
+
 test("update leaves the tracked factory.config.json's formatting alone, and does not write it at all when nothing changes", () => {
   const w = world();
   // A file as prettier keeps it: four spaces, a short array on one line, a one-line object, no final newline.

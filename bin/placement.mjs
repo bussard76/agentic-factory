@@ -17,6 +17,7 @@
 // "A version the template installed before" is the destination's record (.factory-installed.json); only for a file the record does not
 // name, the manifest (.factory/manifest.json: `files`, `previous`, and its committed versions).
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 
 export const RECORD = ".factory-installed.json";
 export const hash16 = (bytes) => createHash("sha256").update(bytes).digest("hex").slice(0, 16);
@@ -41,6 +42,8 @@ for (const r of ${JSON.stringify(read)}) { try { out.texts[r] = fs.readFileSync(
 try { out.record = JSON.parse(fs.readFileSync(path.join(dir, ${JSON.stringify(RECORD)}), "utf8")).files ?? {}; } catch { /* no record yet */ }
 console.log(JSON.stringify(out));
 `;
+
+const sameJson = (text, bytes) => { try { return isDeepStrictEqual(JSON.parse(text), JSON.parse(bytes.toString("utf8"))); } catch { return false; } };
 
 /** The hashes the manifest knows for `bundle/rel`: its current one and the ones `update` replaced. */
 export const manifestHashes = (manifest, key) => [manifest?.files?.[key], ...(manifest?.previous?.[key] ?? [])].filter((h) => typeof h === "string" && h !== "user");
@@ -67,7 +70,8 @@ export function planPlacement({ files, execs = new Set(), probe, manifest, bundl
     else if (found === want) {
       // Same bytes: only the executable bit can still be wrong (it is what `doctor` and the shell look at).
       if (execs.has(rel) && probe.execs?.[rel] === false) { take(); out.stale.push(rel); } else { out.same.push(rel); out.record[rel] = want; }
-    } else if (known.has(found)) { take(); if (!editable) out.stale.push(rel); }
+    } else if (isConfig(rel) && sameJson(probe.texts?.[rel], bytes)) take();   // only layout or line ends: nothing to keep, nothing to save
+    else if (known.has(found) || (isConfig(rel) && known.has(hash16(probe.texts?.[rel]?.replace(/\r\n/g, "\n") ?? "")))) { take(); if (!editable) out.stale.push(rel); }
     else if (isConfig(rel)) out.kept.push({ rel, found, bundle: want });   // a config is never replaced once it differs: nothing needs a new version of it, the scripts default what is missing
     else if (editable && record !== undefined) out.kept.push({ rel, found, bundle: want });
     else { take(); out.backups.push({ rel, editable }); if (!editable) out.stale.push(rel); }
