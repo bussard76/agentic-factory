@@ -44,7 +44,8 @@ const argv = process.argv.slice(2);
 const given = argv.filter((a) => a.endsWith(".mjs"));   // `npm test -- test/x.test.mjs`, or flags of node --test (--test-name-pattern ...)
 const files = given.length ? [] : fs.readdirSync(here).filter((f) => f.endsWith(".test.mjs")).sort().map((f) => path.join(here, f));
 // node --test and the test files run in a group of their own, so that a signal to this process reaches all of them (below), also when
-// it was not sent through the terminal; each file then cleans up itself, and this run's check at the end backs it up.
+// it was not sent through the terminal; the signal ends each file at once, its watchdog (support/watchdog.mjs) stops what it left,
+// and this run's check at the end backs that up.
 const child = spawn(process.execPath, ["--test", ...argv, ...files], { stdio: "inherit", detached: true, env: { ...process.env, TMPDIR: root, AF_TEST_RUN_ROOT: root, AF_TEST_RUN_PID: String(process.pid), AF_TEST_OUTER_TMP: outer } });
 const toGroup = (sig) => { try { process.kill(-child.pid, sig); } catch { /* gone */ } };
 for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { toGroup(sig); setTimeout(() => toGroup("SIGKILL"), 10000).unref(); });
