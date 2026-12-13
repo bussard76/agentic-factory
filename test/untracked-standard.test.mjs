@@ -618,3 +618,29 @@ test("keeping own hooks entirely is refused for now, without touching anything",
   assert.equal(fs.existsSync(path.join(base, "factory.config.json")), false);
   fs.rmSync(base, { recursive: true, force: true });
 });
+
+test("a hooks directory that is a link to git's own never makes a generated hook call itself", async () => {
+  const h = adopted(), hooks = path.join(h.project, ".git/hooks");
+  fs.symlinkSync(".git/hooks", path.join(h.project, ".githooks"));
+  // So that a hook that does call itself cannot run away: every installed hook counts the levels above it and stops at a few.
+  const stop = 'AF_HOOK_DEPTH=$((${AF_HOOK_DEPTH:-0}+1)); export AF_HOOK_DEPTH; [ "$AF_HOOK_DEPTH" -le 6 ] || { echo "HOOK-RECURSION $0" >&2; exit 97; }\n';
+  for (const name of fs.readdirSync(hooks).filter((n) => !/\.(sample|mjs)$/.test(n))) {
+    const f = path.join(hooks, name), text = fs.readFileSync(f, "utf8");
+    fs.writeFileSync(f, text.replace("\n", `\n${stop}`));
+  }
+  // and its whole process group is killed after a few seconds
+  const git = (...args) => new Promise((resolve) => {
+    const child = spawn("git", args, { cwd: h.project, env: h.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    let out = ""; child.stdout.on("data", (b) => { out += b; }); child.stderr.on("data", (b) => { out += b; });
+    const late = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } }, scaled(20_000));
+    child.on("close", (status, signal) => { clearTimeout(late); resolve({ status, signal, out }); });
+  });
+  fs.writeFileSync(path.join(h.project, "a.txt"), "a\n");
+  // post-checkout; post-index-change and reference-transaction (passed through, by exec); pre-commit, commit-msg; pre-push
+  for (const args of [["checkout", "-q", "-b", "agents/t1"], ["add", "a.txt"], ["commit", "-qm", "a"], ["push", "-q", "origin", "agents/t1"]]) {
+    const r = await git(...args);
+    assert.doesNotMatch(r.out, /HOOK-RECURSION/, `git ${args[0]}`);
+    assert.equal(r.status, 0, `git ${args.join(" ")} (${r.signal}): ${r.out}`);
+  }
+  h.done();
+});
