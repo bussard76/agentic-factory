@@ -1,0 +1,125 @@
+// Ends what a test file leaves behind when the file cannot do it itself. test/support/cleanup.mjs starts one per test file, as a
+// process of its own (own process group, detached): a test body is mostly synchronous (spawnSync chains), so no timer and no signal
+// handler in the test process runs while it is busy, and nothing at all runs in it after SIGKILL.
+//
+// It looks at the process table once a second and remembers every descendant of the test file. It stops the test run (the
+// `node --test` above the file, the file and all of the above) when
+//   - a process between the file and whoever started the run is gone or has a new parent: `node --test`, test/run.mjs, npm or their
+//     starter was killed, or the terminal was closed,
+//   - the file's temp directory was removed under it,
+//   - the file has run longer than AF_TEST_MAX_MINUTES (default 20).
+// Once the file's process is gone, whatever it left running is stopped and its temp directory removed. Then this process ends.
+//
+// What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (still
+// leading its own group), processes whose command line names a path under the file's temp directory, and processes that work in it (they were started with a relative path). Its input is the
+// environment, not the command line, so that it is not itself taken for a process of the test.
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+
+const { file, scratch, maxMs, runner, underTest } = JSON.parse(process.env.AF_WATCH);
+const start = Date.now();
+const TICK = 1000;
+const SCRATCH_GONE_MS = 10_000;   // the file itself removes its directory just before it ends
+const REPORT_GRACE_MS = 10_000;   // test/run.mjs is alive: it looks first, so that it can name what a killed file left
+const RUNNER = /^\S*node(js)?\s(.*\s)?--test(\s|=|$)/;   // `node --test`: the process that starts the next test file
+const PART_OF_RUN = /(^|\s)--test(\s|=|$)|test[/\\]run\.mjs|(^|[\s/])npm(-cli\.js)?(\s+run)?\s+test\b/;
+
+const psRows = () => new Map(spawnSync("ps", ["-axww", "-o", "pid=,ppid=,pgid=,lstart=,command="], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout.split("\n")
+  .map((l) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\d+\s+[\d:]+\s+\d+)\s+(.*)$/.exec(l)).filter(Boolean)
+  .map((m) => [+m[1], { pid: +m[1], ppid: +m[2], pgid: +m[3], since: m[4], command: m[5] }]));
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
+const names = (command, dir) => command.includes(`${dir}${path.sep}`) || command.endsWith(dir) || command.includes(`${dir} `);
+const inside = (p) => p === scratch || p.startsWith(`${scratch}${path.sep}`);
+
+// Processes whose working directory is in the scratch directory (also a removed one): /proc on Linux, lsof elsewhere.
+function working() {
+  const found = [];
+  if (fs.existsSync("/proc/self/cwd")) {
+    for (const n of fs.readdirSync("/proc")) if (/^\d+$/.test(n)) try { if (inside(fs.readlinkSync(`/proc/${n}/cwd`).replace(/ \(deleted\)$/, ""))) found.push(+n); } catch { /* gone, or not ours */ }
+  } else {
+    let pid;
+    const out = spawnSync("lsof", ["-w", "-a", "-d", "cwd", "-Fpn", "-u", String(process.getuid())], { encoding: "utf8", maxBuffer: 1 << 26, timeout: 60_000 }).stdout ?? "";
+    for (const l of out.split("\n")) { if (l[0] === "p") pid = +l.slice(1); else if (l[0] === "n" && inside(l.slice(1))) found.push(pid); }
+  }
+  return found;
+}
+
+const seen = new Map();   // pid -> start time, of every descendant of the test file seen so far
+function remember(rows) {
+  const mine = new Set([file, ...[...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid)]);
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const r of rows.values()) if (r.pid !== process.pid && mine.has(r.ppid) && !mine.has(r.pid)) { mine.add(r.pid); seen.set(r.pid, r.since); grew = true; }
+  }
+}
+
+// The file, its parent and, while they belong to the test run, the processes above: [{ pid, ppid, command }], file first.
+function chainOf(rows) {
+  const chain = [];
+  for (let r = rows.get(file); r && chain.length < 8; r = rows.get(r.ppid)) {
+    chain.push({ pid: r.pid, ppid: r.ppid, command: r.command });
+    if (chain.length > 1 && !PART_OF_RUN.test(r.command)) { chain.pop(); break; }
+    if (r.ppid <= 1) break;
+  }
+  return chain;
+}
+
+function stopAll() {
+  // Again until nothing is found: a process can start another one between the look and the kill.
+  for (let round = 0; round < 5; round++) {
+    const rows = psRows();
+    remember(rows);
+    const doomed = new Set([...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid));
+    for (const r of rows.values()) if (names(r.command, scratch)) doomed.add(r.pid);
+    for (const pid of working()) doomed.add(pid);
+    let ledger = "";
+    try { ledger = fs.readFileSync(`${scratch}.pids`, "utf8"); } catch { /* none */ }
+    for (const pid of ledger.split("\n").map(Number)) if (pid && rows.get(pid)?.pgid === pid) doomed.add(pid);   // as test/run.mjs does
+    doomed.delete(process.pid); doomed.delete(file);
+    if (!doomed.size) return;
+    // A group only when its leader is one of them: every process in it was started by that leader.
+    for (const pid of doomed) { if (rows.get(pid)?.pgid === pid) try { process.kill(-pid, "SIGKILL"); } catch { /* gone */ } }
+    for (const pid of doomed) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const first = psRows();
+const fileSince = first.get(file)?.since;
+const chain = chainOf(first);
+remember(first);
+// Already orphaned when this started: under node --test the parent is the runner, not the system's first process.
+const bornOrphan = chain[0]?.ppid === 1 && !PART_OF_RUN.test(first.get(1)?.command ?? "") && underTest;
+
+let scratchGoneSince = 0, reason = "";
+while (fileSince !== undefined) {
+  const rows = psRows();
+  if (!rows.size) { await sleep(TICK); continue; }   // ps failed
+  if (rows.get(file)?.since !== fileSince) break;
+  remember(rows);
+  scratchGoneSince = fs.existsSync(scratch) ? 0 : scratchGoneSince || Date.now();
+  if (bornOrphan || (runner && !alive(runner)) || chain.some((c) => rows.get(c.pid)?.ppid !== c.ppid)) reason = "the process that started the test run is gone";
+  else if (scratchGoneSince && Date.now() - scratchGoneSince > SCRATCH_GONE_MS) reason = "its temp directory was removed";
+  else if (Date.now() - start > maxMs) reason = `it ran longer than ${Math.round(maxMs / 60000 * 100) / 100} minutes (AF_TEST_MAX_MINUTES)`;
+  if (reason) break;
+  await sleep(TICK);
+}
+
+if (reason) {
+  // A run without its starter ends as a whole: the runner first, so that it starts no further file. For the other two reasons only
+  // this file is stopped, and the runner reports it (with the reason, in a file test/run.mjs lists with what the run left).
+  if (reason.startsWith("the process")) { for (const c of chain.slice(1)) if (RUNNER.test(c.command) && psRows().get(c.pid)?.command === c.command) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ } }
+  else if (runner) try { fs.writeFileSync(path.join(path.dirname(scratch), `stopped-by-the-watchdog-${file}.txt`), `test file process ${file} was stopped: ${reason}\n`); } catch { /* only the reason is lost */ }
+  remember(psRows());
+  if (psRows().get(file)?.since === fileSince) try { process.kill(file, "SIGKILL"); } catch { /* gone */ }
+} else if (runner && alive(runner)) await sleep(REPORT_GRACE_MS);
+
+stopAll();
+try {
+  fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  fs.rmSync(`${scratch}.pids`, { force: true });
+  // Product scripts that write to a fixed /tmp path ignore TMPDIR (see cleanup.mjs); the file's pid is in the name.
+  const mark = new RegExp(`^(af-test-${file}-\\d+-|rev${file}[a-z0-9]{6}-)`);
+  for (const e of fs.readdirSync("/tmp")) if (mark.test(e)) fs.rmSync(path.join("/tmp", e), { recursive: true, force: true });
+} catch { /* nothing more to do */ }

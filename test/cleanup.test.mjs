@@ -9,12 +9,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tempDir } from "./support/cleanup.mjs";
+import { scaled, waitUntil } from "./support/wait.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const HELPER = pathToFileURL(path.join(ROOT, "test/support/cleanup.mjs")).href;
 const LIB = pathToFileURL(path.join(ROOT, "controller/lib.mjs")).href;
 // The environment of a child that is its own test run or its own file: not the one of the test runner this file runs in.
-const childEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; delete e.NODE_TEST_CONTEXT; return e; };
+const childEnv = (extra) => { const e = { ...process.env, AF_TEST_SCRATCH: "", ...extra }; delete e.NODE_TEST_CONTEXT; if (!extra.AF_TEST_RUN_PID) delete e.AF_TEST_RUN_PID; return e; };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const gone = async (pid) => { for (let i = 0; i < 60 && alive(pid); i++) await new Promise((r) => setTimeout(r, 50)); return !alive(pid); };
 
@@ -52,7 +53,8 @@ test("process.exit and a signal leave nothing either", async () => {
   ]) {
     const r = await fixture(`${started}${tail}`, opts);
     assert.notEqual(r.code, 0, `${name}: the exit status says it did not end well`);
-    assert.deepEqual(r.left, [], `${name}: temp folder is empty`);
+    // after a signal the file ends at once and its watchdog does the cleaning, a moment later
+    await waitUntil(() => !fs.readdirSync(r.outer).length, { what: `${name}: an empty temp folder` });
     assert.ok(await gone(r.pids[0]), `${name}: the process it started is stopped`);
   }
 });
@@ -126,5 +128,87 @@ test("a product script's scratchDir is removed on every way out", async () => {
   ]) {
     const r = await fixture(`import { scratchDir } from ${JSON.stringify(LIB)}; const d = scratchDir("docs-only-"); fs.writeFileSync(path.join(d, "x"), "x"); ${tail}`, { ...opts, env: { FACTORY_CONFIG: cfg } });
     assert.deepEqual(r.left, [], `${name}: the scratch directory is gone`);
+  }
+});
+
+// --- stopped from outside ----------------------------------------------------------------------
+// A test file that is busy the way the real ones are: synchronous, so no timer and no signal handler of its own runs. It leaves
+// one process of each kind behind: in the ledger, not in the ledger, detached with a relative command line (only its working
+// directory says whose it is), and the synchronous child it is waiting for. Everything ends by itself after two minutes anyway.
+const busyFile = (ready) => `import ${JSON.stringify(pathToFileURL(path.join(ROOT, "test/support/safe-env.mjs")).href)};
+import { tempDir, spawnBackground } from ${JSON.stringify(HELPER)};
+import { spawn, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { test } from "node:test";
+test("busy", () => {
+  const dir = tempDir("af-busy-"); fs.writeFileSync(path.join(dir, "loop.mjs"), "setTimeout(() => {}, 120000);");
+  const ledger = spawnBackground("sleep", ["120"]);
+  const plain = spawn("sleep", ["121"], { stdio: "ignore" });
+  const relative = spawn(process.execPath, ["loop.mjs"], { cwd: dir, detached: true, stdio: "ignore" }); relative.unref();
+  fs.writeFileSync(${JSON.stringify(ready)}, JSON.stringify([process.pid, ledger.pid, plain.pid, relative.pid]));
+  spawnSync("sleep", ["122"]);
+});`;
+
+for (const [name, start, target, signal] of [
+  ["SIGTERM to node --test", "runner", "started", "SIGTERM"],
+  ["SIGINT to node --test", "runner", "started", "SIGINT"],
+  ["SIGKILL to node --test", "runner", "started", "SIGKILL"],
+  ["SIGHUP to node --test, as from a closed terminal", "runner", "started", "SIGHUP"],
+  ["SIGKILL to test/run.mjs, the starter of npm test", "run.mjs", "started", "SIGKILL"],
+  ["SIGKILL to a program that started node --test", "starter", "started", "SIGKILL"],
+  ["SIGTERM to the busy test file itself", "runner", "file", "SIGTERM"],
+]) {
+  test(`a run stopped from outside leaves no process: ${name}`, async () => {
+    const home = tempDir("af-stop-"), outer = path.join(home, "tmp"), file = path.join(home, "busy.test.mjs"), ready = path.join(home, "ready");
+    fs.mkdirSync(outer);
+    fs.writeFileSync(file, busyFile(ready));
+    const starter = path.join(home, "starter.mjs");
+    fs.writeFileSync(starter, `import { spawn } from "node:child_process"; spawn(process.execPath, ["--test", ${JSON.stringify(file)}], { stdio: "ignore" });`);
+    const args = { runner: ["--test", file], "run.mjs": [path.join(ROOT, "test/run.mjs"), file], starter: [starter] }[start];
+    const child = spawn(process.execPath, args, { env: childEnv({ TMPDIR: outer }), stdio: "ignore" });
+    let pids = [];
+    const ours = () => spawnSync("ps", ["-axww", "-o", "pid=,command="], { encoding: "utf8" }).stdout.split("\n").filter((l) => l.includes(home)).map((l) => parseInt(l, 10));
+    try {
+      await waitUntil(() => fs.existsSync(ready) && fs.readFileSync(ready, "utf8").endsWith("]"), { what: "the test file to be busy" });
+      pids = JSON.parse(fs.readFileSync(ready, "utf8"));
+      await new Promise((r) => setTimeout(r, 1500));   // the watchdog has looked at the processes at least once
+      process.kill(target === "file" ? pids[0] : child.pid, signal);
+      await waitUntil(() => !pids.some(alive) && !ours().length, { interval: 250, what: `no process of the run (alive: ${pids.filter(alive)} ${ours()})` });
+    } finally {
+      child.kill("SIGKILL");
+      for (const pid of [...pids, ...ours()]) try { process.kill(pid, "SIGKILL"); } catch { /* gone */ }
+    }
+  });
+}
+
+test("a test file that loops without end is stopped after AF_TEST_MAX_MINUTES, with what it started", async () => {
+  const pidfile = path.join(tempDir("af-loop-"), "pids");
+  const t0 = Date.now();
+  // the loop itself gives up after 90 s, so that this test cannot run away when the watchdog does not work
+  const r = await fixture(`import { test } from "node:test"; import { spawnSync } from "node:child_process";
+import { spawnBackground } from ${JSON.stringify(HELPER)};
+test("loops", () => { const p = spawnBackground("sleep", ["100"]); fs.writeFileSync(process.env.PIDS, process.pid + " " + p.pid);
+  for (const end = Date.now() + 90_000; Date.now() < end;) spawnSync("sleep", ["0.2"]); });`, { viaTest: true, env: { PIDS: pidfile, AF_TEST_MAX_MINUTES: "0.05" } });
+  assert.notEqual(r.code, 0, "the run fails");
+  assert.ok(Date.now() - t0 < 80_000, "it did not wait for the loop to give up");
+  for (const pid of fs.readFileSync(pidfile, "utf8").split(" ").map(Number)) assert.ok(await gone(pid), `${pid} is stopped`);
+});
+
+test("a stallwatch and a load logger whose Controller directory is removed end by themselves", async () => {
+  const home = tempDir("af-removed-"), ctl = path.join(home, "ctl"); fs.mkdirSync(ctl);
+  for (const f of ["stallwatch.mjs", "cli.mjs", "lib.mjs", "ticket.mjs", "loadlog.sh"]) fs.copyFileSync(path.join(ROOT, "controller", f), path.join(ctl, f));
+  fs.writeFileSync(path.join(ctl, "factory.config.json"), JSON.stringify({ project: { name: "p" }, agents: { runner: "terminal" }, commands: {}, hosts: { controller: { host: "local" }, workers: [{ name: "local", kind: "local" }] } }));
+  const env = { ...process.env, HOME: home, FACTORY_CONFIG: path.join(ctl, "factory.config.json") };
+  const children = [spawn(process.execPath, [path.join(ctl, "stallwatch.mjs")], { cwd: home, env, stdio: "ignore" }), spawn("bash", [path.join(ctl, "loadlog.sh"), "p"], { cwd: home, env, stdio: "ignore" })];
+  const ended = children.map((c) => new Promise((r) => c.on("exit", r)));
+  try {
+    await waitUntil(() => fs.existsSync(path.join(home, "load.log")), { what: "the logger's first line" });
+    assert.ok(children.every((c) => c.exitCode === null), "both run");
+    fs.rmSync(ctl, { recursive: true, force: true });
+    const late = new Promise((_, no) => setTimeout(() => no(new Error("still running after the directory was removed")), scaled(75_000)).unref());
+    await Promise.race([Promise.all(ended), late]);
+  } finally {
+    for (const c of children) c.kill("SIGKILL");
   }
 });

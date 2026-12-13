@@ -11,16 +11,19 @@
 //
 // How it works: the file's process makes one scratch directory (inside os.tmpdir(), which under `npm test` is the run's own
 // directory) and sets TMPDIR to it, so everything a test or the code it runs puts in the temp folder ends up inside it, whether
-// or not the test asked for it. At the end of the file (node:test `after` hook, and again on process exit, SIGINT, SIGTERM and
-// SIGHUP) it stops the processes it knows or finds, removes the scratch directory, and fails the file when it had to clean up
-// something nobody registered: a directory not made through tempDir(), a process not expected. That is the guard against product
-// code that leaves temp files (controller/docsonly.mjs did) and against a test that leaves a logger running.
-// What no JavaScript can do: run on SIGKILL, on a crash of node itself, or while the file is stuck in a synchronous call when a
-// signal arrives. For those the runner (test/run.mjs) sweeps the run's directory after the file's process is gone.
+// or not the test asked for it. At the end of the file (node:test `after` hook, and again on process exit) it stops the processes
+// it knows or finds, removes the scratch directory, and fails the file when it had to clean up something nobody registered: a
+// directory not made through tempDir(), a process not expected. That is the guard against product code that leaves temp files
+// (controller/docsonly.mjs did) and against a test that leaves a logger running.
+// What no JavaScript in this process can do: run on SIGKILL, on a crash of node itself, or while the file is in a synchronous
+// call, which test bodies mostly are. So no signal handler is installed (it would only take away that SIGINT, SIGTERM and SIGHUP
+// end the process at once: the handler cannot run until the synchronous code is done), and each file starts a watchdog process
+// (watchdog.mjs) that stops what the file leaves behind, also when the process that started the run is killed.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { after } from "node:test";
 
 let scratch = process.env.AF_TEST_SCRATCH;
@@ -105,7 +108,19 @@ function cleanup() {
   return problems;
 }
 
+// The watchdog of this file: its own process group, so that a signal to the run's group does not reach it, nothing of this file's
+// output held open, and its input in the environment, so that its command line does not name the scratch directory.
+function startWatchdog() {
+  const minutes = Number(process.env.AF_TEST_MAX_MINUTES);
+  const watch = { file: process.pid, scratch, maxMs: (minutes > 0 ? minutes : 20) * 60_000, runner: Number(process.env.AF_TEST_RUN_PID) || 0, underTest: !!process.env.NODE_TEST_CONTEXT };
+  spawn(process.execPath, [fileURLToPath(new URL("./watchdog.mjs", import.meta.url))], {
+    cwd: "/", detached: true, stdio: "ignore",
+    env: { PATH: `${process.env.PATH ?? ""}:/usr/sbin:/usr/bin:/bin`, LC_ALL: "C", AF_WATCH: JSON.stringify(watch) },
+  }).unref();
+}
+
 if (owner) {
+  startWatchdog();
   after(() => {
     const problems = cleanup();
     if (problems.length) throw new Error(`the test file left things behind:\n  ${problems.join("\n  ")}`);
@@ -114,5 +129,4 @@ if (owner) {
     const problems = cleanup();
     if (problems.length) { process.stderr.write(`the test file left things behind:\n  ${problems.join("\n  ")}\n`); process.exitCode = 1; }
   });
-  for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143], ["SIGHUP", 129]]) process.on(sig, () => process.exit(code));
 }
