@@ -192,7 +192,7 @@ test("hooks are never missing while the standard is replaced", async () => {
   const h = adopted();
   const hook = path.join(h.project, ".git/hooks/pre-push");
   let missing = 0, running = true;
-  const child = spawn("node", [CLI, "update"], { cwd: h.project, env: h.env, stdio: "ignore" });
+  const child = spawn("node", [CLI, "update"], { cwd: h.project, env: h.env, stdio: "ignore", timeout: 300_000 });   // bounds the loop below
   const finished = new Promise((resolve) => child.on("close", (code) => { running = false; resolve(code); }));
   while (running) { if (!fs.existsSync(hook)) missing++; await new Promise((r) => setImmediate(r)); }
   assert.equal(await finished, 0);
