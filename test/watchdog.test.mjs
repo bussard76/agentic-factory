@@ -213,3 +213,19 @@ test("a process with a terminal of its own that only works in the temp directory
     assert.ok(alive(pid), "the process in the terminal lives");
   } finally { child.kill("SIGKILL"); terminal?.kill("SIGKILL"); if (pid) end(pid); }
 });
+
+// --- the runner's own group -------------------------------------------------------------------------
+test("test/run.mjs stops the whole group of its node --test when a process in it names the run", () => {
+  const pidFile = path.join(tempDir("af-group-"), "pid");
+  // Two children of a file that is killed outright, both in the runner's group: one names the run's directory, one does not.
+  const t = inner(`const named = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)", process.env.AF_TEST_RUN_ROOT + "/x"], { stdio: "ignore" });
+  const unnamed = spawn("sleep", ["30"], { stdio: "ignore", cwd: "/" });
+  fs.writeFileSync(${JSON.stringify(pidFile)}, String(unnamed.pid)); process.kill(process.pid, "SIGKILL");`);
+  let pid = 0;
+  try {
+    const r = spawnSync(process.execPath, [path.join(ROOT, "test/run.mjs"), t.file], { encoding: "utf8", timeout: 60_000, env: runEnv({ TMPDIR: t.outer }) });
+    pid = Number(read(pidFile));
+    assert.notEqual(r.status, 0, r.stdout);
+    assert.ok(!alive(pid) || spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.startsWith("Z"), "stopped by the time the runner returns");
+  } finally { if (pid) end(pid); }
+});

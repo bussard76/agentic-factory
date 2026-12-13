@@ -19,13 +19,14 @@ const outer = fs.realpathSync(os.tmpdir());
 const under = (command, dir) => command.includes(`${dir}${path.sep}`) || command.endsWith(dir) || command.includes(`${dir} `);
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; } };
 
-// Stops the processes that name a path inside `root` (and the groups they lead) and returns them; null, with nothing stopped, when
-// the processes cannot be listed.
-function stopUnder(root) {
+// Stops the processes that name a path inside `root` and returns them; null, with nothing stopped, when the processes cannot be listed.
+// A whole group only when one of them leads it, or when it is `ours`: the group of this runner's own `node --test`, which it made
+// (detached), and whose id cannot have passed to anybody else while a member of it lives. No group somebody else leads.
+function stopUnder(root, ours) {
   const all = rowsRetried();
   if (!all) return null;
   const found = all.filter((r) => r.pid !== process.pid && under(r.command, root));
-  for (const r of found) if (r.pgid === r.pid) try { process.kill(-r.pid, "SIGKILL"); } catch { /* gone */ }   // never a group somebody else leads
+  for (const g of new Set(found.filter((r) => r.pgid === r.pid || r.pgid === ours).map((r) => r.pgid))) try { process.kill(-g, "SIGKILL"); } catch { /* gone */ }
   for (const r of found) try { process.kill(r.pid, "SIGKILL"); } catch { /* gone */ }
   return found;
 }
@@ -52,7 +53,7 @@ for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(sig, () => { toGro
 
 child.on("exit", (code, signal) => {
   const problems = [];
-  const procs = stopUnder(root);
+  const procs = stopUnder(root, child.pid);
   if (!procs) {
     console.error(`\nThe processes could not be listed, so this run's leftovers were not checked. Nothing was stopped or removed; the run directory is ${root}.`);
     process.exit(code || 1);
