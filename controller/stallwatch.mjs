@@ -157,6 +157,6 @@ for (;;) {
   }
   for (const key of [...last.keys()]) if (!seen.has(key) && last.get(key) !== "GONE") { waitingNow.delete(key); report(key, "GONE", "worker"); }
   // 120 s until the next pass. A watcher whose own file is gone has nothing left to watch for and ends.
-  for (let i = 0; i < 24; i++) { await new Promise((r) => setTimeout(r, 5000)); if (!fs.existsSync(fileURLToPath(import.meta.url))) process.exit(0); }
+  for (let i = 0; i < 24; i++) { await new Promise((r) => setTimeout(r, 5000)); if (!fs.existsSync(fileURLToPath(import.meta.url))) { console.log(`stallwatch: ending, ${fileURLToPath(import.meta.url)} is gone (the Controller directory was removed or moved)`); process.exit(0); } }
 }
 function isAlive(pid) { try { process.kill(pid, 0); return true; } catch { return false; } }

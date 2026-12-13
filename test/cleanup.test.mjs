@@ -200,14 +200,18 @@ test("a stallwatch and a load logger whose Controller directory is removed end b
   for (const f of ["stallwatch.mjs", "cli.mjs", "lib.mjs", "ticket.mjs", "loadlog.sh"]) fs.copyFileSync(path.join(ROOT, "controller", f), path.join(ctl, f));
   fs.writeFileSync(path.join(ctl, "factory.config.json"), JSON.stringify({ project: { name: "p" }, agents: { runner: "terminal" }, commands: {}, hosts: { controller: { host: "local" }, workers: [{ name: "local", kind: "local" }] } }));
   const env = { ...process.env, HOME: home, FACTORY_CONFIG: path.join(ctl, "factory.config.json") };
-  const children = [spawn(process.execPath, [path.join(ctl, "stallwatch.mjs")], { cwd: home, env, stdio: "ignore" }), spawn("bash", [path.join(ctl, "loadlog.sh"), "p"], { cwd: home, env, stdio: "ignore" })];
-  const ended = children.map((c) => new Promise((r) => c.on("exit", r)));
+  const children = [spawn(process.execPath, [path.join(ctl, "stallwatch.mjs")], { cwd: home, env }), spawn("bash", [path.join(ctl, "loadlog.sh"), "p"], { cwd: home, env })];
+  const said = children.map((c) => { let out = ""; c.stdout.on("data", (b) => { out += b; }); c.stderr.resume(); return () => out; });
+  const ended = children.map((c) => new Promise((r) => c.on("close", r)));
   try {
     await waitUntil(() => fs.existsSync(path.join(home, "load.log")), { what: "the logger's first line" });
     assert.ok(children.every((c) => c.exitCode === null), "both run");
     fs.rmSync(ctl, { recursive: true, force: true });
     const late = new Promise((_, no) => setTimeout(() => no(new Error("still running after the directory was removed")), scaled(75_000)).unref());
     await Promise.race([Promise.all(ended), late]);
+    assert.match(said[0](), /^stallwatch: ending, .*stallwatch\.mjs is gone/m);
+    assert.match(said[1](), /loadlog: ending, .*loadlog\.sh is gone.* project=p$/m);
+    assert.match(fs.readFileSync(path.join(home, "load.log"), "utf8"), /loadlog: ending, .* project=p\n$/, "and in the log, since start discards the output");
   } finally {
     for (const c of children) c.kill("SIGKILL");
   }
