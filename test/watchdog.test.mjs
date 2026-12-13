@@ -156,3 +156,21 @@ test("when the watchdog ends a run it writes why into af-test-watchdog.log in th
     assert.match(read(log), /AF_TEST_DETACHED=1/);
   } finally { end(file); }
 });
+
+// --- what only the working directory says ----------------------------------------------------------
+test("a detached grandchild with a relative command line, whose parent has exited, is ended", async () => {
+  const t = inner(`const dir = process.env.AF_TEST_SCRATCH;
+  fs.writeFileSync(path.join(dir, "loop.mjs"), "setTimeout(() => {}, 45000);");
+  fs.writeFileSync(path.join(dir, "mid.mjs"), 'import { spawn } from "node:child_process"; const c = spawn(process.execPath, ["loop.mjs"], { detached: true, stdio: "ignore" }); c.unref(); process.stdout.write(String(c.pid));');
+  const r = spawnSync(process.execPath, ["mid.mjs"], { cwd: dir, encoding: "utf8" });
+  ready(Number(r.stdout)); spawnSync("sleep", ["60"]);`);
+  const run = spawn(process.execPath, ["--test", t.file], { env: runEnv({ TMPDIR: t.outer }), stdio: "ignore" });
+  let pid = 0;
+  try {
+    pid = await t.ready();
+    await sleep(1500);
+    assert.ok(alive(pid), "it runs");
+    run.kill("SIGKILL");
+    await waitUntil(() => !alive(pid), { what: "the grandchild to be ended" });
+  } finally { run.kill("SIGKILL"); if (pid) end(pid); }
+});
