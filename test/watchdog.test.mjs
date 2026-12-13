@@ -195,3 +195,24 @@ test("AF_TEST_MAX_MINUTES=0 switches the time limit off", async () => {
     assert.ok(running(w.file), "the test file lives");
   } finally { w.end(); }
 });
+
+// --- somebody's terminal in the temp directory -------------------------------------------------------
+test("a process with a terminal of its own that only works in the temp directory is left alone", async (t) => {
+  const run = inner(`ready(process.env.AF_TEST_SCRATCH); spawnSync("sleep", ["60"]);`);
+  const child = spawn(process.execPath, ["--test", run.file], { env: runEnv({ TMPDIR: run.outer }), stdio: "ignore" });
+  let terminal, pid = 0;
+  try {
+    const scratch = await run.ready(), pidFile = path.join(run.home, "shell.pid");
+    // what somebody does to look around: a terminal, outside the run, with its directory changed to the run's. `script` gives it one;
+    // the path goes in the environment, so that no command line names it.
+    const inTerminal = 'cd "$LOOK_AT" && echo $$ > "$PID_FILE" && exec sleep 30';
+    const args = process.platform === "linux" ? ["-qec", inTerminal, "/dev/null"] : ["-q", "/dev/null", "/bin/sh", "-c", inTerminal];
+    terminal = spawn("script", args, { cwd: "/", stdio: "ignore", env: { ...process.env, SHELL: "/bin/sh", LOOK_AT: scratch, PID_FILE: pidFile } });
+    terminal.on("error", () => {});
+    try { pid = Number(await waitUntil(() => read(pidFile).trim(), { timeout: 8000, what: "a terminal" })); } catch { return t.skip("no `script` to open a terminal with"); }
+    await sleep(1500);
+    child.kill("SIGKILL");
+    await waitUntil(() => !fs.existsSync(scratch), { what: "the watchdog to clean up" });
+    assert.ok(alive(pid), "the process in the terminal lives");
+  } finally { child.kill("SIGKILL"); terminal?.kill("SIGKILL"); if (pid) end(pid); }
+});

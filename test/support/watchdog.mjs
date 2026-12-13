@@ -11,7 +11,8 @@
 // Once the file's process is gone, whatever it left running is stopped and its temp directory removed. Then this process ends.
 //
 // What it stops, and nothing else: descendants it saw (same pid and same start time), what spawnBackground noted in the ledger (same pid
-// and start time, and still leading its own group), processes whose command line names a path under the file's temp directory, and processes that work in it (they were started with a relative path). Its input is the
+// and start time, and still leading its own group), processes whose command line names a path under the file's temp directory, and processes without a controlling
+// terminal that work in it (they were started with a relative path). Its input is the
 // environment, not the command line, so that it is not itself taken for a process of the test.
 import fs from "node:fs";
 import path from "node:path";
@@ -53,18 +54,20 @@ function working() {
 
 const seen = new Map();   // pid -> start time, of every descendant of the test file seen so far
 function remember(rows) {
-  const mine = new Set([file, ...[...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid)]);
+  // The file's pid is the file's only while that process is there: afterwards it may be anybody's.
+  const fileThere = fileSince !== undefined && rows.get(file)?.since === fileSince;
+  const mine = new Set([...(fileThere ? [file] : []), ...[...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid)]);
   for (let grew = true; grew;) {
     grew = false;
     for (const r of rows.values()) if (r.pid !== process.pid && mine.has(r.ppid) && !mine.has(r.pid)) { mine.add(r.pid); seen.set(r.pid, r.since); grew = true; }
   }
 }
 
-// The file, its parent and, while they belong to the test run, the processes above: [{ pid, ppid, command }], file first.
+// The file, its parent and, while they belong to the test run, the processes above: [{ pid, ppid, since, command }], file first.
 function chainOf(rows) {
   const chain = [];
   for (let r = rows.get(file); r && chain.length < 8; r = rows.get(r.ppid)) {
-    chain.push({ pid: r.pid, ppid: r.ppid, command: r.command });
+    chain.push({ pid: r.pid, ppid: r.ppid, since: r.since, command: r.command });
     if (chain.length > 1 && !PART_OF_RUN.test(r.command)) { chain.pop(); break; }
     if (r.ppid <= 1) break;
   }
@@ -80,7 +83,9 @@ function stopAll() {
     remember(rows);
     const doomed = new Set([...seen].filter(([pid, since]) => rows.get(pid)?.since === since).map(([pid]) => pid));
     for (const r of rows.values()) if (names(r.command, scratch)) doomed.add(r.pid);
-    for (const pid of working()) doomed.add(pid);
+    // The working directory alone does not make a process with a terminal one of the run: that is what somebody looking around has
+    // (a shell or an editor in the directory). What the file started and was seen is in the list already, terminal or not.
+    for (const pid of working()) if (rows.get(pid) && !rows.get(pid).tty) doomed.add(pid);
     let ledger = "";
     try { ledger = fs.readFileSync(`${scratch}.pids`, "utf8"); } catch { /* none */ }
     for (const e of ledgerEntries(ledger)) { const r = rows.get(e.pid); if (r && r.since === e.since && r.pgid === e.pid) doomed.add(e.pid); }   // as test/run.mjs does
@@ -132,7 +137,7 @@ if (reason) {
   // this file is stopped, and the runner reports it (with the reason, in a file test/run.mjs lists with what the run left).
   if (reason.startsWith("the process")) {
     const c = chain[1];
-    if (underTest && c && isRunner(c.command) && byPid(rows())?.get(c.pid)?.command === c.command) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ }
+    if (underTest && c && isRunner(c.command) && byPid(rows())?.get(c.pid)?.since === c.since) try { process.kill(c.pid, "SIGKILL"); } catch { /* gone */ }
   }
   else if (runner) try { fs.writeFileSync(path.join(path.dirname(scratch), `stopped-by-the-watchdog-${file}.txt`), `test file process ${file} was stopped: ${reason}\n`); } catch { /* only the reason is lost */ }
   const last = byPid(rows());
