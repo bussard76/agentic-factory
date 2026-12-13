@@ -1830,7 +1830,7 @@ async function start() {
   const present = ctl.kind === "local" ? (fs.existsSync(path.join(expandHome(dir), "factory.config.json")) ? fs.readFileSync(path.join(expandHome(dir), "factory.config.json"), "utf8") : "") : sh("ssh", [...sshArgsFor(ctl), `cat ${dir}/factory.config.json 2>/dev/null`]);
   const owner = (() => { try { return JSON.parse(present).project?.name; } catch { return undefined; } })();
   if (owner && owner !== c.project.name) { say(`Controller directory ${dir}${ctl.kind === "local" ? "" : ` on ${ctl.name}`} belongs to the project ${owner}. Set hosts.controller.controllerDir in factory.config.json to a directory of its own (for example ~/controller-${c.project.name}), run \`agentic-factory update\`, then start again. Nothing was copied.`); process.exit(1); }
-  // A Controller bundle that could not be placed here: nothing is armed or started on top of it.
+  // A Controller bundle that could not be placed (locally, or a remote copy that failed part way): nothing is armed or started on top of it.
   let controllerPlaced = true;
   if (ctl.kind === "local") {
     const d = expandHome(dir);
@@ -1862,7 +1862,7 @@ async function start() {
     stopIfBroken(placed, ctl, remoteDir);
     placed.bundleDir = ".factory/controller";
     if (placed.unreachable) { failed++; say(`Controller bundle: copy to ${ctl.name} failed: could not look at ${remoteDir} there (no answer over ssh, or no node), so nothing was copied.${selfHint(ctl, c)}`); }
-    else if (placed.error) { failed++; say(`Controller bundle: copy to ${ctl.name} failed: ${placed.error}. ${placeFailed(placed)}`); }
+    else if (placed.error) { failed++; if (placed.copying) controllerPlaced = false; say(`Controller bundle: copy to ${ctl.name} failed: ${placed.error}. ${placeFailed(placed)}`); }
     else {
       say(`Controller bundle: ${ctl.name}:${remoteDir}`);
       sayKept(placed, ctl, remoteDir, true);

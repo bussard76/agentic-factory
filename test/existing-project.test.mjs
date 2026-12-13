@@ -520,6 +520,33 @@ test("after a Controller placement that failed, start says that files may be new
   w.done();
 });
 
+test("after a remote Controller placement that failed while copying, start arms no heartbeat and starts no Controller there", { skip: !process.env.CI && spawnSync("rsync", ["--version"]).status !== 0 }, () => {
+  const w = world({ marker: false });
+  // As in the remote test above: an ssh that runs the command on this machine, and the real rsync through it.
+  fs.writeFileSync(path.join(w.bin, "ssh"), '#!/bin/bash\nwhile [ "$1" = "-o" ] || [ "$1" = "-F" ] || [ "$1" = "-l" ]; do shift 2; done\nshift\ncase "$*" in *loadlog.sh*) echo ok; exit 0;; esac\nexec bash -c "$*"\n', { mode: 0o755 });
+  const rsync = spawnSync("sh", ["-c", "command -v rsync"], { encoding: "utf8" }).stdout.trim();
+  // Once `broken` exists, the batch with lib.mjs fails, after the first batch (ticket.mjs) has been copied.
+  const broken = path.join(w.base, "rsync-broken");
+  fs.writeFileSync(path.join(w.bin, "rsync"), `#!/bin/bash\nif [ -e '${broken}' ] && [ -e "\${@: -2:1}lib.mjs" ]; then echo "rsync: write failed" >&2; exit 23; fi\nexec '${rsync}' "$@"\n`, { mode: 0o755 });
+  assert.equal(w.run("update").status, 0);
+  const terminals = () => w.calls("orca").filter((l) => l.startsWith("terminal create"));
+  let r = w.run("start");
+  assert.match(r.stdout, /Heartbeat: /, r.stdout + r.stderr);
+  assert.ok(terminals().length, "a placement that works starts the Controller");
+  for (const f of ["ticket.mjs", "lib.mjs"]) fs.appendFileSync(path.join(w.project, ".factory/controller", f), "\n// newer\n");
+  fs.rmSync(w.cron, { force: true }); fs.rmSync(w.orcaCalls, { force: true });
+  fs.writeFileSync(broken, "");
+  r = w.run("start");
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /copy to server failed: .*Some or all files there may already be the new version/s);
+  assert.doesNotMatch(r.stdout, /Heartbeat: |Controller session: started/);
+  assert.match(r.stdout, /Heartbeat and Controller session: neither armed nor started/);
+  assert.doesNotMatch(fs.existsSync(w.cron) ? fs.readFileSync(w.cron, "utf8") : "", /heartbeat\.mjs/);
+  assert.deepEqual(terminals(), []);
+  assert.match(fs.readFileSync(path.join(w.ctl, "ticket.mjs"), "utf8"), /\/\/ newer\n$/, "it failed part way: the first batch is there");
+  w.done();
+});
+
 test("a kept handbook without `cycle.mjs start` is an info line in doctor and a hint in status, and turns nothing red", () => {
   const w = world();
   assert.equal(w.run("update").status, 0);
