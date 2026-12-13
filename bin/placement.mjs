@@ -73,7 +73,10 @@ export function planPlacement({ files, execs = new Set(), probe, manifest, bundl
       if (execs.has(rel) && probe.execs?.[rel] === false) { take(); out.stale.push(rel); } else { out.same.push(rel); out.record[rel] = want; }
     } else if (isConfig(rel) && sameJson(probe.texts?.[rel], bytes)) take();   // only layout or line ends: nothing to keep, nothing to save
     else if (known.has(found) || (isConfig(rel) && known.has(hash16(probe.texts?.[rel]?.replace(/\r\n/g, "\n") ?? "")))) { take(); if (!editable) out.stale.push(rel); }
-    else if (isConfig(rel)) out.kept.push({ rel, found, bundle: want });   // a config is never replaced once it differs: nothing needs a new version of it, the scripts default what is missing
+    // A config is never replaced once it differs: nothing needs a new version of it, the scripts default what is missing.
+    // Without a record it gets one that no hash equals, or the manifest would still speak for it and a later hand edit that puts back an
+    // earlier render would be replaced. (The found hash would not do: the next start would take the tuned file for the installed one.)
+    else if (isConfig(rel)) { out.kept.push({ rel, found, bundle: want }); out.record[rel] = record ?? "kept"; }
     else if (editable && record !== undefined) out.kept.push({ rel, found, bundle: want });
     else { take(); out.backups.push({ rel, editable }); if (!editable) out.stale.push(rel); }
   }

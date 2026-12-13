@@ -458,6 +458,26 @@ test("a hand edit that puts back the bytes of an earlier installed version is ke
   w.done();
 });
 
+test("a config kept while there was no record stays kept when a later hand edit puts back an earlier render", () => {
+  const w = world();
+  assert.equal(w.run("update").status, 0);
+  assert.equal(w.run("start").status, 0);
+  const own = path.join(w.ctl, "factory.config.json"), first = fs.readFileSync(own);
+  fs.rmSync(path.join(w.ctl, ".factory-installed.json"));   // an installation from before there was a record
+  const tuned = JSON.parse(first); tuned.reviews.maxRounds = 9; fs.writeFileSync(own, JSON.stringify(tuned, null, 2) + "\n");
+  const c = w.readConfig(); c.reviews.maxRounds = 6; w.writeConfig(c);
+  assert.equal(w.run("update").status, 0);
+  assert.match(w.run("start").stdout, /keep\s+\S*factory\.config\.json/);
+  fs.writeFileSync(own, first);
+  for (const round of [1, 2]) {
+    const r = w.run("start");
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(fs.readFileSync(own).equals(first), `${round}: the config put back by hand is not overwritten\n${r.stdout}`);
+    assert.match(r.stdout, /keep\s+\S*factory\.config\.json/);
+  }
+  w.done();
+});
+
 test("doctor fails on a Controller config the scripts cannot load, says why, and still checks the Front directory", () => {
   const w = world();
   assert.equal(w.run("update").status, 0);
