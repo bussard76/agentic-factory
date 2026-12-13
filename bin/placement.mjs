@@ -9,6 +9,7 @@
 // never replaced once it differs from the project's copy, because no script needs a new version of it and missing keys have defaults):
 //   absent                                    → install it
 //   identical to the new file                 → nothing to do
+//   a config with the same JSON (only layout, key order or line ends differ) → take the new file
 //   a version the template installed before   → replace it (nobody changed it)
 //   a baseline exists (the destination's record, written by `start`) and the file differs from it
 //                                             → the project changed it: keep it, the new version lies beside it as <name>.new
