@@ -335,7 +335,7 @@ test("stress: a writer that appends with O_APPEND (cat >>) all the time, while t
   const writer = path.join(h.dir, "writer.mjs");
   fs.writeFileSync(writer, `import fs from "node:fs"; const f = process.argv[2]; for (let i = 1; i <= ${N}; i++) { fs.appendFileSync(f, "line " + i + "\\n"); if (i % 7 === 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1); }`);
   const { spawn } = await import("node:child_process");
-  const child = spawn("node", [writer, path_], { stdio: "ignore" });
+  const child = spawn("node", [writer, path_], { stdio: "ignore", timeout: 120_000 });   // bounds the loop below
   const finished = new Promise((r) => child.on("exit", r));
   const seen = [];
   const cycle = () => { const r = inbox(); for (const l of r.stdout.split("\n")) if (/^line \d+$/.test(l)) seen.push(l); assert.equal(inbox(["--done"]).status, 0); };
