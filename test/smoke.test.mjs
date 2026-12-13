@@ -71,8 +71,10 @@ test("two projects on one host: own controller dir everywhere, a foreign one is 
   assert.match(loggers().join("\n"), /loadlog\.sh second$/m, "start passes the project to the logger");
   // A logger from before the project was passed (no argument, untagged lines) is replaced on the next start.
   stopBackground(ctl);
-  spawnBackground("bash", [path.join(ctl, "loadlog.sh")]);
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 500);
+  const loadLog = path.join(twoHome, "load.log"); fs.rmSync(loadLog, { force: true });
+  spawnBackground("bash", [path.join(ctl, "loadlog.sh")], { env });   // the temp HOME: it appends to $HOME/load.log
+  for (let i = 0; i < 600 && !fs.existsSync(loadLog); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  assert.ok(fs.existsSync(loadLog), "it writes into the test's HOME");
   assert.ok(loggers().some((l) => l.trim().endsWith("loadlog.sh")), "the old-form logger runs");
   r = run("start"); assert.equal(r.status, 0, r.stdout + r.stderr);
   assert.ok(!loggers().some((l) => l.trim().endsWith("loadlog.sh")), "the old-form logger is gone");
