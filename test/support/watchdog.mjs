@@ -19,7 +19,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { ledgerEntries, rows, rowsRetried } from "./procs.mjs";
 
-const { file, scratch, maxMs, runner, underTest, detached, log, sign } = JSON.parse(process.env.AF_WATCH);
+const { file, testFile, scratch, maxMs, runner, underTest, detached, log, sign } = JSON.parse(process.env.AF_WATCH);
 // Times are read from the monotonic clock: a wall clock that jumps (a forward correction, a laptop's sleep) ends no file.
 const clock = () => performance.now();
 const start = clock();
@@ -138,7 +138,7 @@ while (fileSince !== undefined) {
 if (reason) {
   // The run's own output may just stop, so the reason goes where it can be found: af-test-watchdog.log in the temp folder.
   const hint = reason.startsWith("the process") ? " (a run that is meant to outlive its starter: AF_TEST_DETACHED=1)" : "";
-  try { fs.appendFileSync(log, `${new Date().toISOString()} stopped test file process ${file} (${chain[0]?.command ?? "?"}): ${reason}${hint}\n`); } catch { /* only the reason is lost */ }
+  try { fs.appendFileSync(log, `${new Date().toISOString()} stopped test file ${testFile ?? "?"} (process ${file}): ${reason}${hint}\n`); } catch { /* only the reason is lost */ }
   // A run without its starter ends as a whole: the runner first, so that it starts no further file. The runner is the file's own
   // parent under `node --test` and no other process: nothing higher up is ever killed. For the other two reasons only
   // this file is stopped, and the runner reports it (with the reason, in a file test/run.mjs lists with what the run left).

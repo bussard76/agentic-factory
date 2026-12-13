@@ -151,7 +151,8 @@ test("when the watchdog ends a run it writes why into af-test-watchdog.log in th
     const log = path.join(t.outer, "af-test-watchdog.log");
     await waitUntil(() => read(log).includes("\n"), { what: "the reason in the log" });
     assert.match(read(log), /the process that started the test run is gone/);
-    assert.match(read(log), /inner\.test\.mjs/);
+    // the test file and the reason, not the file's whole command line with node's flags
+    assert.match(read(log), /^\S+ stopped test file \S*inner\.test\.mjs \(process \d+\): the process that/);
     assert.match(read(log), /AF_TEST_DETACHED=1/);
   } finally { end(file); }
 });

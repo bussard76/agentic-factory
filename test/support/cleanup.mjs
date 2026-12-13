@@ -118,7 +118,7 @@ export function limitMs(value) { const minutes = value?.trim() ? Number(value) :
 // output held open, and its input in the environment, so that its command line does not name the scratch directory.
 function startWatchdog() {
   const watch = {
-    file: process.pid, scratch, maxMs: limitMs(process.env.AF_TEST_MAX_MINUTES), runner: Number(process.env.AF_TEST_RUN_PID) || 0,
+    file: process.pid, testFile: process.argv[1], scratch,maxMs: limitMs(process.env.AF_TEST_MAX_MINUTES), runner: Number(process.env.AF_TEST_RUN_PID) || 0,
     underTest: !!process.env.NODE_TEST_CONTEXT, detached: process.env.AF_TEST_DETACHED === "1",
     // under test/run.mjs the temp folder is the run's own, which goes with the run: the log goes into the one outside it
     log: path.join(process.env.AF_TEST_OUTER_TMP || path.dirname(scratch), "af-test-watchdog.log"),
